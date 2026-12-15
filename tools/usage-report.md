@@ -1,20 +1,16 @@
 # OSF usage report — planet-osf
 
-_Generated 2026-12-07 22:25 UTC. Leads, not proof of commercial use. Follow up manually + assert patent/license where warranted._
+_Generated 2026-12-15 06:01 UTC. Leads, not proof of commercial use. Follow up manually + assert patent/license where warranted._
 
 ## GitHub code — repos referencing planet-osf
 
-**1** code hits, **1** distinct public repos:
-
-- szabgab/pydigger-data
-
-`import osf` (python) hits: **6784**
+_error: gh: try again in 1.212928635s (HTTP 429)_
 
 ## PyPI downloads (aggregate, no identity)
 
-- last day: **1**
-- last week: **7**
-- last month: **19**
+- last day: **2**
+- last week: **5**
+- last month: **23**
 
 ## GitHub dependents (manual)
 
