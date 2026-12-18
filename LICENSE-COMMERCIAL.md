@@ -11,16 +11,19 @@ licensor. This includes, without limitation:
 - Use in a product or service offered for sale or that generates revenue.
 - Internal use by a for-profit company in production.
 - Redistribution as part of a commercial or closed-source offering.
-- Any use practicing the patented invention (see [`PATENTS.md`](./PATENTS.md))
-  for commercial purposes.
 
-A commercial license bundles both the **copyright license** for the software and
-a **patent license** to practice **PCT WO 2025/127469 A1** for the agreed scope.
+A commercial license covers the **copyright license** for the software and,
+**to the extent applicable**, rights under **WO 2025/127469 A1** /
+**KR 10-2725544 B1** for the agreed scope (see [`PATENTS.md`](./PATENTS.md)).
+OSF is an implementation building on the rotation-state-prediction
+authentication method described in WO 2025/127469; whether a specific
+implementation falls within the claims is a separate legal question.
 
 ## Licensor
 
 - **Technology holder:** Winner Brothers Group
-- **Inventor / applicant (patent):** LEE JUNGHOON (이정훈) — natural person
+- **Patent applicant:** LEE Junghoon (individual) · **Inventors:** LEE Junghoon,
+  CHOI Jong Wook, NOH Taegyeong
 - **Authorized domestic agent (KR):** Human ICT (영업 위임)
 
 ## Request a commercial license

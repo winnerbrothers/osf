@@ -5,8 +5,8 @@
 //! C/C++ and embedded firmware (this crate's C ABI) — links this crate, which
 //! is why they are byte-identical.
 //!
-//! Rights: Winner Brothers Group · inventor/applicant 이정훈 (LEE JUNGHOON) ·
-//! PCT WO 2025/127469 A1. PolyForm Noncommercial 1.0.0 — see LICENSE;
+//! Rights: Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong ·
+//! PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1. PolyForm Noncommercial 1.0.0 — see LICENSE;
 //! commercial/production use requires a separate license (LICENSE-COMMERCIAL.md).
 
 pub mod crypto;
@@ -17,7 +17,7 @@ pub mod state;
 pub use quaternion::{Quat, Vec3};
 pub use state::{canonical_preimage, get_state_at, State};
 
-/// Raw OSF state hash: H(s_K(t) || nonce). The one primitive every binding
+/// Raw OSF state hash: H(s_K(t) || nonce). The one function every binding
 /// wraps. Pure Rust, no allocation beyond the pre-image string.
 pub fn state_hash(
     coords: Vec3,

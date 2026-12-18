@@ -3,9 +3,10 @@
  * OSF (Orbital State Function) — everything OSF does, in one runnable file.
  *
  * Copyright (c) 2026 Winner Brothers Group. All rights reserved.
- * Inventor / applicant: LEE JUNGHOON.  Patent: PCT WO 2025/127469 A1.
+ * Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+ * PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
  * Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
- * requires a separate license including a patent grant. See LICENSE-COMMERCIAL.md.
+ * requires a separate commercial license. See LICENSE-COMMERCIAL.md.
  *
  *     php quickstart.php
  *
@@ -36,7 +37,7 @@ section(1, 'The one-liner — authenticate like md5()');
 
 $K = Key::generate();
 $t = Core::now();
-echo "  key generated (7 CSPRNG params, never transmitted)\n";
+echo "  key generated (7 CSPRNG params; shared once at enrollment, never sent during login)\n";
 echo '  Core::tag($K, $t, "hello") = ' . Core::tag($K, $t, 'hello') . "\n";
 echo '  deterministic?           ' . yn(Core::tag($K, $t, 'hello') === Core::tag($K, $t, 'hello')) . "\n";
 echo '  different nonce differs? ' . yn(Core::tag($K, $t, 'hello') !== Core::tag($K, $t, 'world')) . "\n";

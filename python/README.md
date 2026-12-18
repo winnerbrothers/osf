@@ -1,7 +1,7 @@
 # planet-osf
 
 **OSF (Orbital State Function)** — a time-synchronized mutual-authentication
-primitive you can call in one line, like `md5()`.
+protocol, built on SHA-256 / HMAC-SHA-256, that you can call in one line, like `md5()`.
 
 ```bash
 pip install planet-osf
@@ -21,9 +21,13 @@ old = osf.state_hash(K, t, nonce="challenge-abc")  # v1, byte-compatible with de
 SHA-256 / HMAC-SHA-256 / ECDH. It is not a cipher and not a new cryptographic
 primitive — it introduces no new hardness assumption, and its security reduces jointly
 to hash one-wayness and key entropy. The contribution is protocol-level: mutual
-authentication, no secret ever transmitted, authentication parameters never written to
-server persistent storage, continuous time with an environment-adaptive window Δ
-(100 µs – 500 ms), and serverless P2P operation.
+authentication, continuous time with an environment-adaptive window Δ
+(100 µs – 500 ms), and serverless P2P operation. `K` is a long-term shared secret,
+exchanged once at setup (symmetric, like a TOTP seed); after setup only tags are
+transmitted. The verifier holds `K` (the registration record *is* `K`), so protect
+the record store — HSM / enclave recommended. v2 (HMAC-SHA-256) is the recommended
+construction. HMAC-SHA-256 is an approved algorithm under FIPS 140-3 and on the
+KCMVP list; this library is not a validated module.
 
 ## Use-cases (one-line wrappers)
 
@@ -56,9 +60,12 @@ for r in osf.attack.run_all():
 
 Forgery, replay, MITM, state-recovery, and brute-force are all mounted and all
 fail. This is the empirical half of the security argument; the analytic half is
-a reduction to SHA-256/ECDH hardness (forgery advantage ≤ q_H·2⁻¹⁵⁹, ROM).
-The forward-secrecy layer (ECDH P-256) is classical, not post-quantum — pair
-with ML-KEM for that.
+a conditional reduction to SHA-256 / HMAC-SHA-256 (forgery resistance ≈ min(λ, w),
+λ ≈ 159 bits assuming that state min-entropy; ROM for v1, standard PRF assumption
+for v2). Under Grover the authentication core gives ≈79 bits (below NIST
+Category 1). The forward-secrecy layer (ECDH P-256) is classical, not
+post-quantum — pair with ML-KEM for that. Δ is a freshness window, not a distance
+bound: OSF alone does not prevent a real-time relay within Δ.
 
 `planet-osf` is the pure-Python reference implementation of **OSF-CANON v1**,
 byte-identical to the Rust core (`osf-core`), the PHP extension, and the
@@ -67,7 +74,13 @@ PyO3-accelerated wheel — all gated on one shared KAT.
 ## License — dual
 
 - **Noncommercial** free under **PolyForm Noncommercial 1.0.0**.
-- **Commercial / production** requires a separate license bundling the patent
-  grant for **PCT WO 2025/127469 A1**. Contact: official@winnerbrothers.org
+- **Commercial / production** requires a separate commercial license (software
+  copyright and, to the extent applicable, rights under WO 2025/127469 A1 /
+  KR 10-2725544 B1). OSF is an implementation building on the
+  rotation-state-prediction authentication method described in WO 2025/127469;
+  whether a specific implementation falls within the claims is a separate legal
+  question. Contact: official@winnerbrothers.org
 
-> Winner Brothers Group · inventor/applicant LEE JUNGHOON (이정훈).
+> Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon,
+> CHOI Jong Wook, NOH Taegyeong · Patent application: PCT WO 2025/127469 A1;
+> KR 10-2725544 B1.

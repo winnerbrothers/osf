@@ -1,14 +1,15 @@
 # OSF (Orbital State Function)
 # Copyright (c) 2026 Winner Brothers Group. All rights reserved.
-# Inventor / applicant: LEE JUNGHOON (이정훈).  Patent: PCT WO 2025/127469 A1.
+# Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+# PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
 # Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
-# requires a separate license including a patent grant. See LICENSE-COMMERCIAL.md.
+# requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 # https://github.com/winnerbrothers/osf
 
 """
 OSF-CANON v1 — canonical state computation and encoding.
 
-This is the byte-exact reference for the Orbital State Function primitive,
+This is the byte-exact reference for the Orbital State Function state encoding,
 validated against the deployed TypeScript core (`planet-core`) by the KAT
 suite (see tests/test_kat.py). Every OSF binding — Rust, PHP, Node — MUST
 produce identical `state_hash` output for identical inputs.

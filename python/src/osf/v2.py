@@ -1,8 +1,9 @@
 # OSF (Orbital State Function)
 # Copyright (c) 2026 Winner Brothers Group. All rights reserved.
-# Inventor / applicant: LEE JUNGHOON (이정훈).  Patent: PCT WO 2025/127469 A1.
+# Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+# PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
 # Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
-# requires a separate license including a patent grant. See LICENSE-COMMERCIAL.md.
+# requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 # https://github.com/winnerbrothers/osf
 
 """
@@ -30,10 +31,10 @@ Why this is strictly better:
   the whole class.
 * **Domain separation.** A login tag can never be replayed as a transaction
   signature or a weapon command: the domain string is bound into every tag.
-* **Approved construction.** HMAC-SHA-256 is an approved algorithm under FIPS
-  140-3 (US) and appears on Korea's KCMVP approved-algorithm list — important
-  because certification programmes validate *approved* algorithms only. OSF
-  introduces no new cryptographic primitive; it is a protocol built on them.
+* **Approved algorithm.** HMAC-SHA-256 is an approved algorithm under FIPS
+  140-3 and on the KCMVP list — important because certification programmes
+  validate *approved* algorithms only. This library is not a validated module.
+  OSF introduces no new cryptographic primitive; it is a protocol built on them.
 
 v1 remains available (``osf.state_hash``) for byte-compatibility with already
 deployed OSF-CANON v1 systems. New deployments should use v2.
@@ -82,7 +83,7 @@ def tag_from_state(
 def tag(
     key: "Key", timestamp_ms: int, nonce: str, domain: str = DOMAIN_AUTH, aad: str = ""
 ) -> str:
-    """OSF-CANON v2 tag for key ``K`` at time ``t``. The recommended primitive."""
+    """OSF-CANON v2 tag for key ``K`` at time ``t``. The recommended construction."""
     return tag_from_state(key.state_at(timestamp_ms), nonce, domain, aad)
 
 

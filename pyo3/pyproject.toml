@@ -14,7 +14,7 @@ classifiers = [
   "License :: Other/Proprietary License",
 ]
 
-# Copyright (c) 2026 Winner Brothers Group. Patent: PCT WO 2025/127469 A1.
+# Copyright (c) 2026 Winner Brothers Group. PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
 # Commercial or production use requires a separate license (LICENSE-COMMERCIAL.md).
 
 [project.urls]

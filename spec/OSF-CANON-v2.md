@@ -37,7 +37,7 @@ v2:  key = canonical(s_K(t))                             # the secret, high entr
 | Security argument | ROM heuristic | **Standard-model PRF** — HMAC is a PRF whenever the compression function is (Bellare, CRYPTO 2006) |
 | Length-extension class | avoided but pattern-risky | structurally impossible |
 | Domain separation | none | built in (`auth` / `tx` / `cmd` / `chan`) |
-| Approved construction | custom hash use | **HMAC-SHA-256 is approved under FIPS 140-3 and appears on Korea's KCMVP approved-algorithm list** |
+| Approved algorithm | custom hash use | **HMAC-SHA-256 is an approved algorithm under FIPS 140-3 and on the KCMVP list** (this library is not a validated module) |
 
 That last row matters beyond aesthetics: cryptographic-module certification validates
 **approved algorithms only**. A product presented as containing a *novel algorithm* is
@@ -69,7 +69,7 @@ tag(K, t, nonce, domain, aad)  = HMAC-SHA-256(
 ## 3. Security statement
 
 Forgery resistance is `min(λ, w)` where λ is the min-entropy of the serialized state
-(≈159 bits conservatively; grid capacity 235.6 bits) and `w` is the tag width (256).
+(≈159 bits conservatively — a conditional bound, not an unconditional guarantee; grid capacity 235.6 bits) and `w` is the tag width (256).
 For a single OSF, λ = 159 < 256, so the tag width is not binding.
 
 **Composition.** For `m` parallel OSFs the joint min-entropy is `mλ`, but an adversary may
@@ -108,5 +108,5 @@ matches a reference implementation. `python/tests/test_tag_v2.py` pins the messa
 
 ---
 
-Winner Brothers Group · inventor/applicant 이정훈 (LEE JUNGHOON) · PCT WO 2025/127469 A1 ·
-PolyForm Noncommercial 1.0.0 (commercial license available).
+Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong ·
+PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1 · PolyForm Noncommercial 1.0.0 (commercial license available).

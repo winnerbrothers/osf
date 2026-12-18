@@ -66,12 +66,14 @@ php -S localhost:8422 examples/php/web_login.php    # login site, PHP
 | PHP extension — `extension=osf.so` | 🟡 builds in CI, build from source |
 | `pecl install osf` · `apt install php-osf` | ⬜ planned |
 
-> Rights: **Winner Brothers Group** · inventor/applicant **이정훈 (LEE JUNGHOON)** ·
-> **PCT WO 2025/127469 A1** · **PolyForm Noncommercial 1.0.0** — free for
-> noncommercial use; **commercial/production use needs a separate license**
-> ([LICENSE-COMMERCIAL.md](./LICENSE-COMMERCIAL.md), [PATENTS.md](./PATENTS.md)).
+> Rights: **Winner Brothers Group** · patent applicant **LEE Junghoon** ·
+> inventors LEE Junghoon, CHOI Jong Wook, NOH Taegyeong · PCT application
+> **WO 2025/127469 A1**; Korean patent **KR 10-2725544 B1** ([PATENTS.md](./PATENTS.md)) ·
+> **PolyForm Noncommercial 1.0.0** — free for noncommercial use;
+> **commercial/production use needs a separate license**
+> ([LICENSE-COMMERCIAL.md](./LICENSE-COMMERCIAL.md)).
 > `osf-core` is the single source of truth;
-> the registration record is a **secret** (OSF v1 is a symmetric primitive — see
+> the registration record is a **secret** (OSF is a symmetric scheme — see
 > the trust-model notes, not a public-key scheme).
 
 ---
@@ -109,7 +111,7 @@ osf_state_hash(coords, axis, 90.0, 1700000000000, 1700000005000, "abc", out);
 | login | `osf.login.*` | passwordless challenge/response |
 | messaging | `osf.messaging.*` | forward-secret sealed channel (ECDH P-256 + AES-256-GCM) |
 | coin / tx | `osf.coin.sign_tx / verify_tx` | transaction signing |
-| defense / weapons | `osf.defense.*` | on-device command auth: env-adaptive Δ (100µs–500ms), replay + clock-spoof rejection, HSM attest — **no server needed** |
+| defense / weapons | `osf.defense.*` | on-device command auth: env-adaptive Δ (100µs–500ms), replay + clock-spoof rejection, HSM-attestation *flag* (metadata only — see SECURITY.md) — **no server needed** |
 
 ## What OSF is (and is not)
 
@@ -124,29 +126,39 @@ Its contribution is at the protocol layer, in the same sense that TLS 1.3 and Si
 contribute architecture rather than primitives:
 
 - **mutual** authentication (TOTP is one-way)
-- **no secret is ever transmitted** — neither the key nor its function value
-- **authentication parameters are not written to server persistent storage**, so a disk /
-  DB / backup breach does not enable impersonation (a live-memory compromise is a
-  different matter — see [SECURITY.md](./SECURITY.md); HSM isolation recommended)
+- **K is a long-term shared secret, exchanged once at setup** (symmetric, like a TOTP
+  seed). After setup, neither K nor raw states are transmitted — only tags
+- the verifier **holds K** (the registration record *is* K): whoever obtains the record
+  store — memory, disk, DB or backup — can impersonate the user. This library keeps
+  records in process memory by default; persistent deployments must protect the store
+  (HSM / enclave recommended — see [SECURITY.md](./SECURITY.md))
 - **continuous time** with an environment-adaptive window Δ (100 µs – 500 ms)
 - **serverless P2P** operation
-- forgery resistance ≈**159 bits** (conditional bound; grid capacity 235.6 bits)
+- forgery resistance ≈ **min(λ, w)** with λ ≈ **159 bits** (conditional bound on the
+  state's min-entropy; grid capacity 235.6 bits) and tag width w = 256
 
 Two constructions ship: **v1** (`SHA-256(state ‖ nonce)`, frozen for compatibility) and
-**v2** (`HMAC-SHA-256`, domain-separated — [spec](./spec/OSF-CANON-v2.md)). v2 is
-recommended: its PRF security is a standard-model assumption rather than a random-oracle
-heuristic, and HMAC-SHA-256 is an *approved construction* under FIPS 140-3 and Korea's
-KCMVP — which matters, because certification programmes validate approved algorithms only.
+**v2** (`HMAC-SHA-256`, domain-separated — [spec](./spec/OSF-CANON-v2.md)). **v2 is the
+recommended construction**: its PRF security is a standard-model assumption rather than a
+random-oracle heuristic, and HMAC-SHA-256 is an approved algorithm under FIPS 140-3 and on
+Korea's KCMVP list — which matters, because certification programmes validate approved
+algorithms only. **This library is not a validated cryptographic module.**
 
 ## "Prove nobody can break it" — two honest halves
 
 Absolute unbreakability is not provable for *any* cipher (AES/SHA-256 included);
 claiming it destroys credibility. OSF ships the two forms that *are* defensible:
 
-1. **Reduction proofs (analytic).** Breaking OSF ⇒ breaking SHA-256/ECDH under
-   stated assumptions. Forgery advantage ≤ q_H·2⁻¹⁵⁹ (ROM). Caveat, stated
-   plainly: the forward-secrecy layer uses ECDH P-256 (classical DDH) and is
-   **not** post-quantum — pair with ML-KEM for that. Peer review via IACR ePrint.
+1. **Reduction arguments (analytic).** Forging an OSF tag reduces to breaking
+   SHA-256 / HMAC-SHA-256 or guessing the key-derived state, under stated
+   assumptions. Forgery advantage ≤ q_H·2⁻¹⁵⁹ — a *conditional* bound that
+   assumes ≈159 bits of state min-entropy (ROM for v1, standard PRF assumption
+   for HMAC in v2). Caveats, stated plainly: under Grover the authentication core
+   gives ≈79 bits (below NIST Category 1); the forward-secrecy layer uses ECDH
+   P-256 (classical DDH) and is **not** post-quantum — pair with ML-KEM for that;
+   and Δ is a freshness window, not a distance bound, so OSF alone does **not**
+   prevent a real-time relay within Δ. The accompanying paper is a preprint
+   (Zenodo DOI 10.5281/zenodo.19673911) and has **not** been peer-reviewed.
 2. **Public attack survival (empirical).** `osf.attack` bundles the break-it
    harness — forgery, replay, MITM, state-recovery, brute-force cost — so anyone
    who installs OSF can *try*. Every attack is asserted to fail in CI. A standing
@@ -205,10 +217,15 @@ Dual-licensed:
 
 - **Noncommercial** — free under **PolyForm Noncommercial 1.0.0**
   ([LICENSE](./LICENSE)). Individuals, hobbyists, researchers, education,
-  government/nonprofit. Includes a patent license for noncommercial use.
+  government/nonprofit. Includes PolyForm's standard patent-license clause for
+  noncommercial use.
 - **Commercial / production** — requires a **separate commercial license**
-  that bundles the patent grant for **PCT WO 2025/127469 A1**. See
-  [LICENSE-COMMERCIAL.md](./LICENSE-COMMERCIAL.md) and [PATENTS.md](./PATENTS.md).
+  covering the software copyright and, to the extent applicable, rights under
+  **WO 2025/127469 A1** / **KR 10-2725544 B1**. OSF is an implementation building
+  on the rotation-state-prediction authentication method described in
+  WO 2025/127469; whether a specific implementation falls within the claims is a
+  separate legal question. See [LICENSE-COMMERCIAL.md](./LICENSE-COMMERCIAL.md)
+  and [PATENTS.md](./PATENTS.md).
   Request one via the
   [commercial license issue form](https://github.com/winnerbrothers/osf/issues/new?template=commercial-license.yml)
   or official@winnerbrothers.org.
@@ -219,5 +236,4 @@ classical, not post-quantum — read [SECURITY.md](./SECURITY.md) before
 deploying. Vulnerability reports: see SECURITY.md.
 
 Copyright and patent are separate rights: a permissive copyright license would
-not by itself grant the right to practice the patent commercially — hence the
-explicit split above.
+not by itself grant any patent rights — hence the explicit split above.

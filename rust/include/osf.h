@@ -5,7 +5,8 @@
  * are 64 lowercase hex chars + NUL; pass a buffer of >= 65 bytes as `out`.
  * Functions return 0 (OSF_OK) on success, negative on error.
  *
- * Rights: Winner Brothers Group / LEE JUNGHOON / PCT WO 2025/127469 A1.
+ * Rights: Winner Brothers Group. Applicant: LEE Junghoon. Inventors: LEE Junghoon,
+ * CHOI Jong Wook, NOH Taegyeong. PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
  */
 #ifndef OSF_H
 #define OSF_H

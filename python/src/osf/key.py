@@ -1,8 +1,9 @@
 # OSF (Orbital State Function)
 # Copyright (c) 2026 Winner Brothers Group. All rights reserved.
-# Inventor / applicant: LEE JUNGHOON (이정훈).  Patent: PCT WO 2025/127469 A1.
+# Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+# PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
 # Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
-# requires a separate license including a patent grant. See LICENSE-COMMERCIAL.md.
+# requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 # https://github.com/winnerbrothers/osf
 
 """
@@ -13,7 +14,7 @@ OSF key K = (p0, â, ω, t0) — the 7-parameter orbital secret.
   ω  (angular speed)  : 1 real in [1, 36000] deg/s            [entropy]
   t0 (initial epoch)  : reference timestamp (ms)              [public-ish]
 
-Trust model (be explicit — this is a SYMMETRIC primitive, not public-key):
+Trust model (be explicit — this is a SYMMETRIC scheme, not public-key):
 K, or its serialized `registration record`, is a secret shared between the
 prover and the party that will verify it (a login server, a coin issuer, a
 command authority). Verification requires knowledge of K. Public

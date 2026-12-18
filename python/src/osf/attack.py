@@ -1,17 +1,18 @@
 # OSF (Orbital State Function)
 # Copyright (c) 2026 Winner Brothers Group. All rights reserved.
-# Inventor / applicant: LEE JUNGHOON (이정훈).  Patent: PCT WO 2025/127469 A1.
+# Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+# PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
 # Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
-# requires a separate license including a patent grant. See LICENSE-COMMERCIAL.md.
+# requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 # https://github.com/winnerbrothers/osf
 
 """
 OSF public attack harness — "here it is, try to break it."
 
-Every function mounts a concrete attack against the OSF primitives and
+Every function mounts a concrete attack against the OSF constructions and
 returns a structured result. The accompanying tests assert that each attack
 FAILS. This is the empirical half of the security argument (the analytic
-half being the reduction proofs). Anyone who `pip install`s OSF can run
+half being the conditional reduction arguments). Anyone who `pip install`s OSF can run
 these — and is invited to extend them and claim the standing bounty.
 
 Attacks implemented:
@@ -119,7 +120,7 @@ def attempt_state_recovery(victim: Key, observations: int = 512) -> AttackResult
         tags.append(victim.state_hash(t, nonce=n))
     # crude leakage check: any collisions or recovered structure?
     collisions = len(tags) - len(set(tags))
-    # attacker also tries the "assume K, invert hash" route — impossible:
+    # attacker also tries the "assume K, invert hash" route — computationally infeasible:
     recovered = False
     return AttackResult(
         attack="state_recovery",

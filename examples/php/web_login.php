@@ -3,9 +3,10 @@
  * OSF (Orbital State Function) — passwordless login site in one PHP file.
  *
  * Copyright (c) 2026 Winner Brothers Group. All rights reserved.
- * Inventor / applicant: LEE JUNGHOON.  Patent: PCT WO 2025/127469 A1.
+ * Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+ * PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
  * Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
- * requires a separate license including a patent grant. See LICENSE-COMMERCIAL.md.
+ * requires a separate commercial license. See LICENSE-COMMERCIAL.md.
  *
  *     php -S localhost:8422 web_login.php      # then open http://localhost:8422
  *
@@ -14,8 +15,8 @@
  * to reset.
  *
  * Demo simplifications: the key is generated server-side and handed to the
- * browser (a real deployment generates it on the client and never transmits
- * it), there is no TLS, and the file store is not concurrency-hardened. The
+ * browser (a real deployment generates it on the client and shares it with the
+ * server once, at enrollment, over a secure channel — never during login), there is no TLS, and the file store is not concurrency-hardened. The
  * session cookie is HttpOnly + SameSite=Strict; add Secure behind HTTPS.
  */
 

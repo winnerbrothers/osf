@@ -1,8 +1,9 @@
 # OSF (Orbital State Function)
 # Copyright (c) 2026 Winner Brothers Group. All rights reserved.
-# Inventor / applicant: LEE JUNGHOON (이정훈).  Patent: PCT WO 2025/127469 A1.
+# Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+# PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
 # Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
-# requires a separate license including a patent grant. See LICENSE-COMMERCIAL.md.
+# requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 # https://github.com/winnerbrothers/osf
 
 """
@@ -12,8 +13,9 @@ A working passwordless login site in one file — no web framework needed.
     python web_login.py            # then open http://localhost:8000
 
 Only the Python standard library plus `planet-osf`. The browser holds the key
-in localStorage and does the challenge/response in JavaScript; the server never
-sees the key, only the tag.
+in localStorage and does the challenge/response in JavaScript. The server stores
+the registration record — which *is* the key, as with a TOTP seed — and during
+login it sees only the tag.
 
 This is a demo, so a few things are deliberately simple: keys live in the
 browser's localStorage (a real deployment would use WebCrypto's non-extractable
@@ -169,8 +171,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(ch.to_dict())
 
         if path == "/api/prove":
-            # DEMO ONLY: in production this runs in the browser and the key never
-            # crosses the network. Kept server-side here to stay dependency-free.
+            # DEMO ONLY: in production this runs in the browser and the key does not
+            # cross the network during login. Kept server-side here to stay dependency-free.
             key = Key.from_record(b["key"])
             ch = Challenge(nonce=b["challenge"]["nonce"], issued_at=b["challenge"]["issued_at"])
             return self._json(auth.prove(key, ch).to_dict())

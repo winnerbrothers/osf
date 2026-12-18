@@ -74,8 +74,9 @@ auth.whoami(token)          # None
 auth.logout_everywhere("alice")   # every session for alice
 ```
 
-That is the complete flow. No password is typed, stored, or transmitted; the
-key never leaves the client.
+That is the complete flow. No password is typed, stored, or transmitted. The
+key is shared with the server once, at enrollment (symmetric, like a TOTP seed),
+and is not sent during login.
 
 ### Run a real login site
 
@@ -245,5 +246,5 @@ ML-KEM where that matters.
 
 ---
 
-Winner Brothers Group · inventor/applicant LEE JUNGHOON (이정훈) ·
-PCT WO 2025/127469 A1 · PolyForm Noncommercial 1.0.0 (commercial license available).
+Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong ·
+PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1 · PolyForm Noncommercial 1.0.0 (commercial license available).

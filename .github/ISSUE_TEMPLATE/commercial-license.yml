@@ -1,5 +1,5 @@
 name: Commercial license request
-description: Request a commercial / production license for OSF (patent-inclusive). Noncommercial use is already free — see LICENSE.
+description: Request a commercial / production license for OSF. Noncommercial use is already free — see LICENSE.
 title: "[Commercial] <your company>"
 labels: ["commercial-license"]
 body:
@@ -8,7 +8,8 @@ body:
       value: |
         OSF is dual-licensed. **Noncommercial** use is free under the PolyForm
         Noncommercial License. **Commercial / production** use requires a separate
-        license that includes a patent grant for **PCT WO 2025/127469 A1**.
+        license covering the software copyright and, to the extent applicable,
+        rights under **WO 2025/127469 A1** / **KR 10-2725544 B1** (see PATENTS.md).
 
         Terms (scope, territory, term, fees, support) are set per engagement — we
         will follow up. You may also email **official@winnerbrothers.org** directly.
@@ -70,5 +71,5 @@ body:
     attributes:
       label: Acknowledgement
       options:
-        - label: I understand commercial/production use requires a license covering both copyright and the patent (PCT WO 2025/127469 A1).
+        - label: I understand commercial/production use requires a separate commercial license (software copyright and, to the extent applicable, WO 2025/127469 A1 / KR 10-2725544 B1).
           required: true

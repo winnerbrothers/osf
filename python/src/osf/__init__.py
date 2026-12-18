@@ -1,6 +1,6 @@
 """
 OSF — Orbital State Function. A time-synchronized mutual-authentication
-primitive you can call in one line, like ``md5()``.
+protocol (built on SHA-256 / HMAC-SHA-256) you can call in one line, like ``md5()``.
 
     import osf, time
     K = osf.keygen(int(time.time() * 1000))
@@ -17,8 +17,8 @@ Higher-level, use-case wrappers hide the protocol:
 Reference implementation of OSF-CANON v1, validated byte-for-byte against the
 planet-core TypeScript core (see tests/test_kat.py).
 
-Rights: Winner Brothers Group · inventor/applicant 이정훈 (LEE JUNGHOON) ·
-PCT WO 2025/127469 A1. Licensed PolyForm Noncommercial 1.0.0 (see LICENSE);
+Rights: Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong ·
+PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1. Licensed PolyForm Noncommercial 1.0.0 (see LICENSE);
 commercial/production use requires a separate license (LICENSE-COMMERCIAL.md).
 """
 from __future__ import annotations
@@ -42,7 +42,7 @@ __all__ = [
 
 
 def state(key: "Key", timestamp_ms: int) -> "State":
-    """Raw OSF state s_K(t). One-liner primitive."""
+    """Raw OSF state s_K(t). One-liner."""
     return key.state_at(timestamp_ms)
 
 

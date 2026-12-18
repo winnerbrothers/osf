@@ -3,9 +3,10 @@
  * OSF (Orbital State Function) — pure PHP implementation.
  *
  * Copyright (c) 2026 Winner Brothers Group. All rights reserved.
- * Inventor / applicant: LEE JUNGHOON.  Patent: PCT WO 2025/127469 A1.
+ * Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+ * PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
  * Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
- * requires a separate license including a patent grant. See LICENSE-COMMERCIAL.md.
+ * requires a separate commercial license. See LICENSE-COMMERCIAL.md.
  * https://github.com/winnerbrothers/osf
  *
  * No extension, no Composer, no dependencies — `require 'osf.php';` and go.
@@ -466,7 +467,8 @@ final class Session
 /**
  * Server-side OSF login and session manager.
  *
- * The client holds the key and never transmits it; `prove()` is the only call
+ * The client holds the key and does not transmit it during login (it is shared
+ * with the server once, at enrollment); `prove()` is the only call
  * that touches it and belongs on the client side. The server holds the
  * registration records and the session secret.
  */

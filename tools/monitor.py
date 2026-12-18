@@ -1,8 +1,9 @@
 # OSF (Orbital State Function)
 # Copyright (c) 2026 Winner Brothers Group. All rights reserved.
-# Inventor / applicant: LEE JUNGHOON (이정훈).  Patent: PCT WO 2025/127469 A1.
+# Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+# PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
 # Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
-# requires a separate license including a patent grant. See LICENSE-COMMERCIAL.md.
+# requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 # https://github.com/winnerbrothers/osf
 
 #!/usr/bin/env python3
@@ -121,7 +122,7 @@ def main() -> None:
                          f"Public repos that declare a dependency:\n"
                          f"https://github.com/{REPO}/network/dependents\n\n"
                          f"_Not exposed via API; check periodically. Private/internal corporate "
-                         f"use is invisible here — the patent is your enforcement hook there._"))
+                         f"use is invisible here — licence terms (and patent rights, subject to claim review) are the route there._"))
 
     report = "\n".join(parts)
     sys.stdout.write(report + "\n")

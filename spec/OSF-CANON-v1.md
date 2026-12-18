@@ -6,8 +6,8 @@ Every OSF binding (Rust core, Python, PHP, C/embedded, TypeScript) MUST produce
 identical `stateHash` output for identical inputs. This document defines the
 byte-exact computation. Conformance = passing the KAT suite.
 
-> Rights: Winner Brothers Group · inventor/applicant 이정훈 (LEE JUNGHOON) ·
-> PCT WO 2025/127469 A1 · PolyForm Noncommercial 1.0.0 (commercial license available).
+> Rights: Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong ·
+> PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1 · PolyForm Noncommercial 1.0.0 (commercial license available).
 
 ---
 

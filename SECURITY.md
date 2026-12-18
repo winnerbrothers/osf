@@ -7,7 +7,8 @@ and a proof of concept. We aim to acknowledge within 5 business days and
 coordinate a fix + disclosure timeline. Please do not open a public issue for an
 unpatched vulnerability.
 
-For the **specific claim** that OSF tags are unforgeable, there is a public,
+For the **specific claim** that observed OSF tags do not let an attacker forge
+the next one, there is a public,
 self-verifying challenge — see [`challenge/`](./challenge/) and
 <https://winnerbrothers.github.io/osf/>.
 
@@ -26,9 +27,13 @@ fully open by design (Kerckhoffs's principle). Two things you must understand:
   copied; the GC relocates them), so `K` can linger. Plaintext-memory keys are
   exposed to memory dumps, swap/hibernation files, core dumps, a debugger/root,
   cold-boot attacks, and memory-scraping malware.
-- **Important:** the formal OSF theorems assume `K` is **isolated** (HSM /
-  enclave). Plaintext memory does **not** meet that assumption, so real-world
+- **Important:** the formal OSF theorems assume `K` is **never exposed to the
+  adversary**; isolation (HSM / enclave) is how deployments meet that
+  assumption. Plaintext memory does **not** meet it reliably, so real-world
   security is weaker than the analytic bounds until you isolate the key.
+- `K` is a **long-term shared secret**, exchanged once at setup (symmetric, like
+  a TOTP seed). The verifier's registration record *is* `K`, so whoever obtains
+  the record store can impersonate the user.
 
 **Mitigations today:** never log `K`; disable core dumps; encrypt swap; use
 short-lived keys; run inside a hardened enclave where possible.
@@ -40,10 +45,24 @@ deployments keep `K` in hardware. Until shipped, treat key isolation as
 
 ### 2. Post-quantum scope
 
-The authentication core reduces to SHA-256 (hash-based; Grover-only, ~79-bit PQ).
+The authentication core reduces to SHA-256 / HMAC-SHA-256 (hash-based; Shor does
+not apply; under Grover ≈79 bits, which is **below NIST post-quantum Category 1**).
 The **forward-secrecy** layer uses ECDH P-256 — **classical DDH, not
 post-quantum** (breakable by Shor). For post-quantum forward secrecy, pair with
 ML-KEM. Do not represent the ECDH layer as quantum-safe.
+
+### 3. Relay and scope of the bounds
+
+- **Δ is a freshness window, not a distance bound.** A real-time relay that
+  forwards messages within Δ is **not** prevented by OSF alone. Relay defence
+  needs round-trip-time distance bounding (roadmap).
+- Forgery resistance is ≈ `min(λ, w)` with λ ≈ 159 bits — a **conditional**
+  bound on the state's min-entropy, not an unconditional guarantee.
+
+### 4. Certification
+
+HMAC-SHA-256 is an approved algorithm under FIPS 140-3 and on the KCMVP list;
+**this library is not a validated module.**
 
 ## Scope
 
@@ -52,4 +71,5 @@ repository. It does not authorize testing against any live third-party system.
 
 ---
 
-Winner Brothers Group · inventor/applicant LEE JUNGHOON (이정훈) · PCT WO 2025/127469 A1.
+Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook,
+NOH Taegyeong · PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.

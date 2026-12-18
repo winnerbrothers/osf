@@ -9,7 +9,8 @@ Installation: [`INSTALL.md`](./INSTALL.md) · Canonical encoding: [`../spec/`](.
 - All tags, hashes and keys crossing an API boundary are **lowercase hex strings**.
 - A tag is **64 hex characters** (SHA-256 / HMAC-SHA-256 output).
 - Verification is **constant-time** everywhere it compares a secret.
-- `K` is a long-term secret. It is never transmitted. Isolate it (HSM / enclave) in
+- `K` is a long-term shared secret, exchanged once at setup (symmetric, like a TOTP
+  seed). It is not transmitted during authentication. Isolate it (HSM / enclave) in
   production — see [`../SECURITY.md`](../SECURITY.md).
 
 ---
@@ -450,5 +451,5 @@ if (osf_login_verify($coords, $axis, $omega, $t0,
 
 ---
 
-Winner Brothers Group · inventor/applicant LEE JUNGHOON (이정훈) ·
-PCT WO 2025/127469 A1 · PolyForm Noncommercial 1.0.0 (commercial license available).
+Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong ·
+PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1 · PolyForm Noncommercial 1.0.0 (commercial license available).

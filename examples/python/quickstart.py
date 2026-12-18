@@ -1,8 +1,9 @@
 # OSF (Orbital State Function)
 # Copyright (c) 2026 Winner Brothers Group. All rights reserved.
-# Inventor / applicant: LEE JUNGHOON (이정훈).  Patent: PCT WO 2025/127469 A1.
+# Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+# PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
 # Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
-# requires a separate license including a patent grant. See LICENSE-COMMERCIAL.md.
+# requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 # https://github.com/winnerbrothers/osf
 
 """
@@ -30,7 +31,7 @@ section(1, "The one-liner — authenticate like md5()")
 
 K = osf.keygen(now())
 t = now()
-print("  key generated (7 CSPRNG params, never transmitted)")
+print("  key generated (7 CSPRNG params; shared once at enrollment, never sent during login)")
 print("  osf.tag(K, t, 'hello') =", osf.tag(K, t, "hello"))
 print("  deterministic?         ", osf.tag(K, t, "hello") == osf.tag(K, t, "hello"))
 print("  different nonce differs?", osf.tag(K, t, "hello") != osf.tag(K, t, "world"))

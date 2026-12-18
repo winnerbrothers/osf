@@ -154,7 +154,8 @@ node kat/generate_kat.mjs --check
 ## License
 
 Free for noncommercial use under PolyForm Noncommercial 1.0.0. Commercial or
-production use requires a separate license that includes a patent grant for
-PCT WO 2025/127469 A1 — see [`LICENSE-COMMERCIAL.md`](../LICENSE-COMMERCIAL.md).
+production use requires a separate commercial license — see
+[`LICENSE-COMMERCIAL.md`](../LICENSE-COMMERCIAL.md) and [`PATENTS.md`](../PATENTS.md).
 
-Winner Brothers Group · inventor/applicant LEE JUNGHOON (이정훈).
+Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong ·
+PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.

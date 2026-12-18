@@ -1,8 +1,9 @@
 # OSF (Orbital State Function)
 # Copyright (c) 2026 Winner Brothers Group. All rights reserved.
-# Inventor / applicant: LEE JUNGHOON (이정훈).  Patent: PCT WO 2025/127469 A1.
+# Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+# PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
 # Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
-# requires a separate license including a patent grant. See LICENSE-COMMERCIAL.md.
+# requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 # https://github.com/winnerbrothers/osf
 
 """
@@ -10,9 +11,10 @@ OSF-CANON v2 (HMAC-SHA-256) tag construction.
 
 v2 exists because v1's raw-hash keying leans on the random-oracle model and
 carries no domain separation. v2 is an HMAC, so its PRF security follows from
-a standard-model assumption, and it is an approved construction under FIPS
-140-3 / KCMVP — which matters for certification, since those programmes
-validate approved algorithms only.
+a standard-model assumption, and HMAC-SHA-256 is an approved algorithm under
+FIPS 140-3 and on the KCMVP list — which matters for certification, since those
+programmes validate approved algorithms only. This library is not a validated
+module.
 """
 import unittest
 

@@ -59,10 +59,11 @@ We verify against `commit_tag` and add you to
 
 ## Scope
 
-This tests the OSF primitive as published in `planet-osf`. It does **not**
+This tests the OSF v1 tag construction as published in `planet-osf`. It does **not**
 authorize attacks against any live system or service.
 
 ---
 
-Winner Brothers Group · inventor/applicant LEE JUNGHOON (이정훈) · PCT WO 2025/127469 A1.
+Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong ·
+PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
 Code dual-licensed (PolyForm Noncommercial + commercial) — see repo `LICENSE`.
