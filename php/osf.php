@@ -1,6 +1,6 @@
 <?php
 /**
- * OSF (Orbital State Function) — pure PHP implementation.
+ * OSF (Orbital State Function) for PHP 8.1+ — one file, no Composer packages needed.
  *
  * Copyright (c) 2026 Winner Brothers Group. All rights reserved.
  * Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
@@ -9,576 +9,920 @@
  * requires a separate commercial license. See LICENSE-COMMERCIAL.md.
  * https://github.com/winnerbrothers/osf
  *
- * No extension, no Composer, no dependencies — `require 'osf.php';` and go.
- * Verified byte-identical to the Python, Rust and TypeScript implementations
- * against the shared known-answer tests (kat/test-vectors.json): 120/120 state
- * vectors and 8/8 HMAC vectors.
+ *   require 'osf.php';
+ *   $key = osf_new_key();                         // keep it secret
+ *   $box = osf_encrypt($key, 'hello');            // osf_decrypt($key, $box) === 'hello'
+ *   $tok = osf_sign($key, 'pay 100');             // osf_verify($key, 'pay 100', $tok) === true
  *
- * A compiled extension exists in this directory for hot paths, but it is not
- * required — this file is a complete implementation on its own.
+ * Needs ext-openssl (AES-256-GCM); OSF\Link also needs ext-sodium. Spec: spec/OSF.md
  */
 
 declare(strict_types=1);
 
-namespace OSF;
+namespace OSF {
 
-// ---------------------------------------------------------------------------
-// Core — OSF-CANON v1 / v2
-// ---------------------------------------------------------------------------
+const LABEL = 'OSF';
+const MAX_T = 9007199254740991;
 
-final class Core
+class OsfException extends \RuntimeException {}
+final class InvalidKey extends OsfException {}
+/** Data failed authentication, was altered, expired or replayed. The message is meant for logs. */
+final class Rejected extends OsfException {}
+final class AlreadyEnrolled extends OsfException {}
+final class ServerNotAuthentic extends OsfException {}
+
+function now_ms(): int { return (int) floor(microtime(true) * 1000); }
+function mono_ms(): float { return hrtime(true) / 1e6; }
+function b64u(string $b): string { return rtrim(strtr(base64_encode($b), '+/', '-_'), '='); }
+
+function unb64u(string $s): string
 {
-    public const V2_LABEL = 'OSF-CANON-v2';
-
-    public const DOMAIN_AUTH = 'auth';
-    public const DOMAIN_TX   = 'tx';
-    public const DOMAIN_CMD  = 'cmd';
-    public const DOMAIN_CHAN = 'chan';
-
-    /** Δ (ms) by operating environment. */
-    public const DELTA_MS = [
-        'gps_disciplined' => 0.1,
-        'datacenter'      => 1.0,
-        'lan'             => 10.0,
-        'field'           => 50.0,
-        'satellite'       => 100.0,
-        'space'           => 500.0,
-    ];
-
-    /** Current epoch milliseconds. */
-    public static function now(): int
-    {
-        return (int) round(microtime(true) * 1000);
-    }
-
-    /** CSPRNG nonce as hex. */
-    public static function nonce(int $bytes = 32): string
-    {
-        return bin2hex(random_bytes($bytes));
-    }
-
-    /** Reproduce JavaScript Number.prototype.toFixed(10) byte-for-byte. */
-    public static function toFixed10(float $x): string
-    {
-        if ($x == 0.0) {
-            $x = 0.0; // collapse -0.0, which JS prints as "0.0000000000"
-        }
-        return sprintf('%.10f', $x);
-    }
-
-    /** Hamilton product of two quaternions [w, x, y, z]. */
-    private static function qmul(array $a, array $b): array
-    {
-        return [
-            $a[0] * $b[0] - $a[1] * $b[1] - $a[2] * $b[2] - $a[3] * $b[3],
-            $a[0] * $b[1] + $a[1] * $b[0] + $a[2] * $b[3] - $a[3] * $b[2],
-            $a[0] * $b[2] - $a[1] * $b[3] + $a[2] * $b[0] + $a[3] * $b[1],
-            $a[0] * $b[3] + $a[1] * $b[2] - $a[2] * $b[1] + $a[3] * $b[0],
-        ];
-    }
-
-    /**
-     * The OSF state s_K(t): rotated position plus the rotation quaternion.
-     *
-     * @return array{position: array<float>, rotation: array<float>, timestamp: int}
-     */
-    public static function stateAt(Key $k, int $timestampMs): array
-    {
-        $elapsed = ($timestampMs - $k->initialTimestamp) / 1000.0;
-        $deg = fmod($k->angularSpeed * $elapsed, 360.0);  // JS % is truncated remainder
-        $rad = $deg * M_PI / 180.0;
-        $s = sin($rad / 2.0);
-        $q = [cos($rad / 2.0), $k->axis[0] * $s, $k->axis[1] * $s, $k->axis[2] * $s];
-
-        $p  = [0.0, $k->coords[0], $k->coords[1], $k->coords[2]];
-        $qi = [$q[0], -$q[1], -$q[2], -$q[3]];
-        $r  = self::qmul(self::qmul($q, $p), $qi);
-
-        return ['position' => [$r[1], $r[2], $r[3]], 'rotation' => $q, 'timestamp' => $timestampMs];
-    }
-
-    /** OSF-CANON v1 pre-image: exactly the string that gets hashed. */
-    public static function canonical(array $state, ?string $nonce = null): string
-    {
-        $p = $state['position'];
-        $q = $state['rotation'];
-        $s = '{"position":{"x":"' . self::toFixed10($p[0])
-           . '","y":"' . self::toFixed10($p[1])
-           . '","z":"' . self::toFixed10($p[2])
-           . '"},"rotation":{"w":"' . self::toFixed10($q[0])
-           . '","x":"' . self::toFixed10($q[1])
-           . '","y":"' . self::toFixed10($q[2])
-           . '","z":"' . self::toFixed10($q[3])
-           . '"},"timestamp":' . $state['timestamp'];
-        if ($nonce !== null) {
-            $s .= ',"nonce":"' . $nonce . '"';
-        }
-        return $s . '}';
-    }
-
-    /** OSF-CANON v1 tag: SHA-256(canonical(s_K(t)) ‖ nonce). Compatibility. */
-    public static function stateHash(Key $k, int $timestampMs, ?string $nonce = null): string
-    {
-        return hash('sha256', self::canonical(self::stateAt($k, $timestampMs), $nonce));
-    }
-
-    /** The public, domain-separated message a v2 tag authenticates. */
-    public static function v2Message(int $timestampMs, string $nonce, string $domain, string $aad = ''): string
-    {
-        if (str_contains($domain, '|')) {
-            throw new \InvalidArgumentException("domain must not contain '|'");
-        }
-        return self::V2_LABEL . "|{$domain}|{$timestampMs}|{$nonce}|{$aad}";
-    }
-
-    /** OSF-CANON v2 tag (recommended): HMAC-SHA-256 keyed by the state. */
-    public static function tag(
-        Key $k, int $timestampMs, string $nonce,
-        string $domain = self::DOMAIN_AUTH, string $aad = ''
-    ): string {
-        $key = self::canonical(self::stateAt($k, $timestampMs), null);
-        return hash_hmac('sha256', self::v2Message($timestampMs, $nonce, $domain, $aad), $key);
-    }
-
-    /** Constant-time verification of a v2 tag. */
-    public static function verifyTag(
-        Key $k, int $timestampMs, string $nonce, string $candidate,
-        string $domain = self::DOMAIN_AUTH, string $aad = ''
-    ): bool {
-        return hash_equals(self::tag($k, $timestampMs, $nonce, $domain, $aad), $candidate);
-    }
-
-    /** Δ (ms) for an environment. */
-    public static function deltaMs(string $environment): float
-    {
-        if (!isset(self::DELTA_MS[$environment])) {
-            throw new \InvalidArgumentException("unknown environment: {$environment}");
-        }
-        return self::DELTA_MS[$environment];
-    }
-
-    /** HMAC-SHA-256 command signature (defense path). */
-    public static function commandSign(
-        string $sessionKeyHex, string $command, string $senderStateHash,
-        string $nonce, int $ts, string $cmdId
-    ): string {
-        $msg = "{$command}|{$senderStateHash}|{$nonce}|{$ts}|{$cmdId}";
-        return hash_hmac('sha256', $msg, hex2bin($sessionKeyHex));
-    }
-
-    /** Verify a command signature (constant-time). */
-    public static function commandVerify(
-        string $sessionKeyHex, string $command, string $senderStateHash,
-        string $nonce, int $ts, string $cmdId, string $signatureHex
-    ): bool {
-        return hash_equals(
-            self::commandSign($sessionKeyHex, $command, $senderStateHash, $nonce, $ts, $cmdId),
-            $signatureHex
-        );
-    }
+    if (!preg_match('/^[A-Za-z0-9_-]*$/D', $s)) throw new Rejected('malformed');
+    $b = base64_decode(strtr($s, '-_', '+/'), true);
+    if ($b === false || b64u($b) !== $s) throw new Rejected('malformed');
+    return $b;
 }
 
-// ---------------------------------------------------------------------------
-// Key
-// ---------------------------------------------------------------------------
+function parse_t(string $s): int
+{
+    if (!preg_match('/^(0|[1-9][0-9]{0,15})$/D', $s) || (int) $s > MAX_T) throw new Rejected('malformed');
+    return (int) $s;
+}
 
-/**
- * An OSF key K = (p₀, â, ω, t₀). Every field is secret.
- *
- * The registration record IS the key: whoever holds it can impersonate the
- * owner. OSF is symmetric, like a TOTP seed — not public-key. Protect the
- * record store accordingly.
- */
+function hm(string $key, string $msg): string { return hash_hmac('sha256', $msg, $key, true); }
+
+function gcm_seal(string $k, string $iv, string $data, string $aad): string
+{
+    $tag = '';
+    $c = openssl_encrypt($data, 'aes-256-gcm', $k, OPENSSL_RAW_DATA, $iv, $tag, $aad, 16);
+    if ($c === false) throw new OsfException('AES-256-GCM unavailable');
+    return $c . $tag;
+}
+
+function gcm_open(string $k, string $iv, string $ct, string $aad): ?string
+{
+    if (strlen($ct) < 16) return null;
+    $p = openssl_decrypt(substr($ct, 0, -16), 'aes-256-gcm', $k, OPENSSL_RAW_DATA, $iv, substr($ct, -16), $aad);
+    return $p === false ? null : $p;
+}
+
+/** (a + b * dt) mod 2^64 on 8-byte big-endian strings; PHP integers would overflow into floats. */
+function rotate(string $a, string $b, int $dt): string
+{
+    $A = array_reverse(array_values(unpack('n4', $a)));
+    $B = array_reverse(array_values(unpack('n4', $b)));
+    $D = array_reverse(array_values(unpack('n4', pack('J', $dt))));   // two's complement = mod 2^64
+    $carry = 0;
+    $out = [];
+    for ($i = 0; $i < 4; $i++) {
+        $s = $carry + $A[$i];
+        for ($j = 0; $j <= $i; $j++) $s += $B[$j] * $D[$i - $j];
+        $out[$i] = $s & 0xffff;
+        $carry = $s >> 16;
+    }
+    return pack('n4', $out[3], $out[2], $out[1], $out[0]);
+}
+
+/** A shared secret key. The text form `osfk_...` is the secret: store it like a password. */
 final class Key
 {
-    /** @param array<float> $coords @param array<float> $axis */
-    public function __construct(
-        public readonly array $coords,
-        public readonly array $axis,
-        public readonly float $angularSpeed,
-        public readonly int $initialTimestamp,
-    ) {}
+    private ?array $planet = null;
 
-    /** Generate a key. p₀ is drawn from a 3-D shell — the third DOF matters. */
-    public static function generate(?int $initialTimestampMs = null): self
-    {
-        $t0 = $initialTimestampMs ?? Core::now();
-        $u = self::unitVector();
-        $r = self::range(1.0, 1000.0);
-        return new self(
-            [$u[0] * $r, $u[1] * $r, $u[2] * $r],
-            self::unitVector(),
-            self::range(1.0, 36000.0),
-            $t0
-        );
-    }
+    private function __construct(public readonly int $t0, private readonly string $seed) {}
 
-    /** @return array<string, mixed> the record a verifier stores. SECRET. */
-    public function toRecord(): array
-    {
-        return [
-            'coordinates'  => ['x' => $this->coords[0], 'y' => $this->coords[1], 'z' => $this->coords[2]],
-            'rotationAxis' => ['x' => $this->axis[0],   'y' => $this->axis[1],   'z' => $this->axis[2]],
-            'angularSpeed' => $this->angularSpeed,
-            'initialTimestamp' => $this->initialTimestamp,
-        ];
-    }
+    public static function new(): self { return new self(now_ms(), random_bytes(32)); }
 
-    public static function fromRecord(array $rec): self
-    {
-        return new self(
-            array_values($rec['coordinates']),
-            array_values($rec['rotationAxis']),
-            (float) $rec['angularSpeed'],
-            (int) $rec['initialTimestamp']
-        );
-    }
+    /** @internal */
+    public static function raw(int $t0, string $seed): self { return new self($t0, $seed); }
 
-    private static function range(float $lo, float $hi): float
+    public static function parse(#[\SensitiveParameter] string $text): self
     {
-        $u = unpack('J', "\0" . random_bytes(7))[1] / (float) (1 << 56);
-        return $lo + ($hi - $lo) * $u;
-    }
-
-    /** Uniform point on the unit sphere (Marsaglia), CSPRNG-driven. */
-    private static function unitVector(): array
-    {
-        while (true) {
-            $x1 = self::range(-1.0, 1.0);
-            $x2 = self::range(-1.0, 1.0);
-            $s = $x1 * $x1 + $x2 * $x2;
-            if ($s > 0.0 && $s < 1.0) {
-                $f = 2.0 * sqrt(1.0 - $s);
-                return [$x1 * $f, $x2 * $f, 1.0 - 2.0 * $s];
-            }
+        try {
+            $raw = str_starts_with($text, 'osfk_') ? unb64u(substr($text, 5)) : '';
+        } catch (Rejected) {
+            $raw = '';
         }
+        if (strlen($raw) !== 40) throw new InvalidKey('not an osfk_ key');
+        $t0 = unpack('J', $raw)[1];
+        if ($t0 < 0 || $t0 > MAX_T) throw new InvalidKey('not an osfk_ key');
+        return new self($t0, substr($raw, 8));
     }
+
+    public static function of(#[\SensitiveParameter] self|string $k): self { return $k instanceof self ? $k : self::parse($k); }
+    public function text(): string { return 'osfk_' . b64u(pack('J', $this->t0) . $this->seed); }
+    public function mac(string $msg): string { return hm($this->seed, $msg); }
+    /** Safe to show or log. */
+    public function fingerprint(): string { return substr(bin2hex($this->mac(LABEL . '|fingerprint')), 0, 16); }
+
+    /** @return array{0:string,1:string,2:string,3:string,4:string} lon, lat, az, wh, wv (8 bytes each) */
+    public function planet(string $dev = ''): array
+    {
+        if ($dev === '' && $this->planet) return $this->planet;
+        $a = $this->mac(LABEL . "|planet|position|{$this->t0}|{$dev}");
+        $r = $this->mac(LABEL . "|planet|rotation|{$this->t0}|{$dev}");
+        $odd = fn(string $s) => substr($s, 0, 7) . chr(ord($s[7]) | 1);
+        $p = [substr($a, 0, 8), substr($a, 8, 8), substr($a, 16, 8), $odd(substr($r, 0, 8)), $odd(substr($r, 8, 8))];
+        if ($dev === '') $this->planet = $p;
+        return $p;
+    }
+
+    public function state(int $t): string
+    {
+        [$lon, $lat, $az, $wh, $wv] = $this->planet();
+        $dt = $t - $this->t0;
+        return LABEL . "|state|{$t}|" . bin2hex(rotate($lon, $wh, $dt)) . '|' . bin2hex(rotate($lat, $wv, $dt)) . '|' . bin2hex($az);
+    }
+
+    public function stateKey(int $t): string { return $this->mac($this->state($t)); }
+    public function __debugInfo(): array { return ['fingerprint' => $this->fingerprint()]; }
+    public function __serialize(): array { throw new OsfException('use $key->text()'); }
+}
+
+/** @throws \InvalidArgumentException on fields that would make the message ambiguous */
+function tag(#[\SensitiveParameter] Key|string $key, int $t, string $nonce, string $domain = 'auth', string $aad = ''): string
+{
+    if (!preg_match('/^[a-z0-9_-]{1,32}$/D', $domain) || !preg_match('/^[A-Za-z0-9_-]{0,128}$/D', $nonce) || $t < 0 || $t > MAX_T) {
+        throw new \InvalidArgumentException('bad domain, nonce or time');
+    }
+    return bin2hex(hm(Key::of($key)->stateKey($t), LABEL . "|tag|{$domain}|{$t}|{$nonce}|{$aad}"));
+}
+
+function verify_tag(#[\SensitiveParameter] Key|string $key, int $t, string $nonce, mixed $candidate, string $domain = 'auth', string $aad = ''): bool
+{
+    try {
+        return is_string($candidate) && hash_equals(tag($key, $t, $nonce, $domain, $aad), $candidate);
+    } catch (\InvalidArgumentException) {
+        return false;
+    }
+}
+
+function sign(#[\SensitiveParameter] Key|string $key, string $data, string $purpose = 'data', ?int $now = null): string
+{
+    $t = $now ?? now_ms();
+    $n = bin2hex(random_bytes(16));
+    return "osfs.{$t}.{$n}." . tag($key, $t, $n, $purpose, hash('sha256', $data));
+}
+
+function verify(#[\SensitiveParameter] Key|string $key, string $data, string $token, string $purpose = 'data', ?int $maxAgeMs = null, ?int $now = null): bool
+{
+    $p = explode('.', $token);
+    if (count($p) !== 4 || $p[0] !== 'osfs') return false;
+    try {
+        $t = parse_t($p[1]);
+    } catch (Rejected) {
+        return false;
+    }
+    if ($maxAgeMs !== null) {
+        $age = ($now ?? now_ms()) - $t;
+        if ($age < -1000 || $age > $maxAgeMs) return false;
+    }
+    return verify_tag($key, $t, $p[2], $p[3], $purpose, hash('sha256', $data));
+}
+
+/** AES-256-GCM. The result is ASCII and safe for a TEXT column, JSON or a URL. */
+function encrypt(#[\SensitiveParameter] Key|string $key, #[\SensitiveParameter] string $data, string $aad = ''): string
+{
+    $t = now_ms();
+    $salt = random_bytes(16);
+    $iv = random_bytes(12);
+    $head = "osfe.{$t}." . b64u($salt);
+    $ek = hm(Key::of($key)->stateKey($t), LABEL . '|enc|' . bin2hex($salt));
+    return $head . '.' . b64u($iv . gcm_seal($ek, $iv, $data, $head . '|' . $aad));
+}
+
+/** @throws Rejected if anything was changed or the key is wrong */
+function decrypt(#[\SensitiveParameter] Key|string $key, string $box, string $aad = ''): string
+{
+    $p = explode('.', $box);
+    if (count($p) !== 4 || $p[0] !== 'osfe') throw new Rejected('malformed');
+    [$t, $salt, $raw] = [parse_t($p[1]), unb64u($p[2]), unb64u($p[3])];
+    if (strlen($salt) !== 16 || strlen($raw) < 28) throw new Rejected('malformed');
+    $ek = hm(Key::of($key)->stateKey($t), LABEL . '|enc|' . bin2hex($salt));
+    return gcm_open($ek, substr($raw, 0, 12), substr($raw, 12), "osfe.{$p[1]}.{$p[2]}|{$aad}")
+        ?? throw new Rejected('wrong key or altered data');
+}
+
+const FILE_MAGIC = "OSFFILE\n";
+const FILE_CHUNK = 65536;
+
+/** @param resource $f */
+function read_full($f, int $n): string
+{
+    $s = '';
+    while (strlen($s) < $n && !feof($f)) {
+        $b = fread($f, $n - strlen($s));
+        if ($b === false) throw new OsfException('read error');
+        $s .= $b;
+    }
+    return $s;
+}
+
+function file_transform(#[\SensitiveParameter] Key|string $key, string $src, string $dst, bool $enc): void
+{
+    $in = @fopen($src, 'rb') ?: throw new OsfException("cannot read {$src}");
+    $tmp = tempnam(dirname($dst), '.osf-');
+    $out = fopen($tmp, 'wb');
+    $ok = false;
+    try {
+        if ($enc) {
+            $head = FILE_MAGIC . pack('J', now_ms()) . random_bytes(16);
+            write_full($out, $head);
+        } else {
+            $head = read_full($in, 32);
+            if (strlen($head) !== 32 || !str_starts_with($head, FILE_MAGIC)) throw new Rejected('not an OSF file');
+        }
+        $t = unpack('J', $head, 8)[1];
+        if ($t < 0 || $t > MAX_T) throw new Rejected('not an OSF file');
+        $ek = hm(Key::of($key)->stateKey($t), LABEL . '|file|' . bin2hex(substr($head, 16)));
+        $n = $enc ? FILE_CHUNK : FILE_CHUNK + 16;
+        $cur = read_full($in, $n);
+        for ($i = 0; ; $i++) {
+            $next = strlen($cur) === $n ? read_full($in, $n) : '';
+            $iv = "\0\0\0" . pack('J', $i) . ($next === '' ? "\1" : "\0");
+            $res = $enc ? gcm_seal($ek, $iv, $cur, $head) : gcm_open($ek, $iv, $cur, $head);
+            if ($res === null) throw new Rejected('wrong key, altered or truncated file');
+            write_full($out, $res);
+            if ($next === '') break;
+            $cur = $next;
+        }
+        $ok = true;
+    } finally {
+        fclose($in);
+        $ok = fclose($out) && $ok;
+        if (!$ok || !rename($tmp, $dst)) @unlink($tmp);
+    }
+}
+
+/** @param resource $f */
+function write_full($f, string $s): void
+{
+    if (fwrite($f, $s) !== strlen($s)) throw new OsfException('write error (disk full?)');
+}
+
+const PBKDF2_ROUNDS = 600000;
+
+function lock_key(#[\SensitiveParameter] Key|string $key, #[\SensitiveParameter] string $password): string
+{
+    $salt = random_bytes(16);
+    $iv = random_bytes(12);
+    $head = 'osfl.' . PBKDF2_ROUNDS . '.' . b64u($salt);
+    $wk = hash_pbkdf2('sha256', $password, $salt, PBKDF2_ROUNDS, 32, true);
+    return $head . '.' . b64u($iv . gcm_seal($wk, $iv, Key::of($key)->text(), $head));
+}
+
+function unlock_key(string $locked, #[\SensitiveParameter] string $password): string
+{
+    $p = explode('.', $locked);
+    if (count($p) !== 4 || $p[0] !== 'osfl' || $p[1] !== (string) PBKDF2_ROUNDS) throw new Rejected('malformed');
+    [$salt, $raw] = [unb64u($p[2]), unb64u($p[3])];
+    if (strlen($salt) !== 16 || strlen($raw) < 28) throw new Rejected('malformed');
+    $wk = hash_pbkdf2('sha256', $password, $salt, PBKDF2_ROUNDS, 32, true);
+    return gcm_open($wk, substr($raw, 0, 12), substr($raw, 12), "osfl.{$p[1]}.{$p[2]}")
+        ?? throw new Rejected('wrong password or altered data');
 }
 
 // ---------------------------------------------------------------------------
-// Session
+// Storage: any PDO database (SQLite, MySQL/MariaDB, PostgreSQL) or a directory
 // ---------------------------------------------------------------------------
 
-/** Where live session ids are tracked, so logout can be exact. */
-interface SessionStore
+interface Store
 {
-    public function add(string $sid, string $subject, int $expiresMs): void;
-    public function isLive(string $sid): bool;
-    public function drop(string $sid): void;
-    public function dropSubject(string $subject): int;
-    public function purgeExpired(int $nowMs): int;
+    public function put(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): void;
+    /** Insert only if absent; false if it already exists. Must be atomic. */
+    public function add(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): bool;
+    public function get(string $kind, string $id): ?string;
+    /** Read and delete; exactly one caller may win. */
+    public function take(string $kind, string $id): ?string;
+    public function delete(string $kind, string $id): bool;
+    public function deleteGroup(string $kind, string $grp): int;
+    public function purge(): int;
 }
 
-/** Single-process store. Fine for CLI and tests. */
-final class MemorySessionStore implements SessionStore
+final class PdoStore implements Store
 {
-    private array $live = [];
-
-    public function add(string $sid, string $subject, int $expiresMs): void { $this->live[$sid] = [$subject, $expiresMs]; }
-    public function isLive(string $sid): bool { return isset($this->live[$sid]); }
-    public function drop(string $sid): void { unset($this->live[$sid]); }
-
-    public function dropSubject(string $subject): int
+    public function __construct(private readonly \PDO $db, private readonly string $table = 'osf_store')
     {
-        $n = 0;
-        foreach ($this->live as $sid => [$subj, $_]) {
-            if ($subj === $subject) { unset($this->live[$sid]); $n++; }
-        }
-        return $n;
+        if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,62}$/D', $table)) throw new \InvalidArgumentException('bad table name');
+        $db->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+        $db->exec("CREATE TABLE IF NOT EXISTS {$table} (kind VARCHAR(16) NOT NULL, id VARCHAR(191) NOT NULL,"
+            . " grp VARCHAR(191) NOT NULL, val TEXT NOT NULL, exp BIGINT NOT NULL, PRIMARY KEY (kind, id))");
     }
 
-    public function purgeExpired(int $nowMs): int
+    private function run(string $sql, array $a): \PDOStatement
     {
-        $n = 0;
-        foreach ($this->live as $sid => [$_, $exp]) {
-            if ($exp <= $nowMs) { unset($this->live[$sid]); $n++; }
-        }
-        return $n;
-    }
-}
-
-/** JSON-file store — survives across PHP requests without a database. */
-final class FileSessionStore implements SessionStore
-{
-    public function __construct(private readonly string $path) {}
-
-    private function read(): array
-    {
-        if (!is_file($this->path)) return [];
-        $raw = file_get_contents($this->path);
-        return $raw === false ? [] : (json_decode($raw, true) ?: []);
-    }
-
-    private function write(array $d): void
-    {
-        $dir = dirname($this->path);
-        if (!is_dir($dir)) mkdir($dir, 0700, true);
-        file_put_contents($this->path, json_encode($d), LOCK_EX);
-        @chmod($this->path, 0600);
-    }
-
-    public function add(string $sid, string $subject, int $expiresMs): void
-    {
-        $d = $this->read(); $d[$sid] = [$subject, $expiresMs]; $this->write($d);
-    }
-
-    public function isLive(string $sid): bool { return isset($this->read()[$sid]); }
-
-    public function drop(string $sid): void { $d = $this->read(); unset($d[$sid]); $this->write($d); }
-
-    public function dropSubject(string $subject): int
-    {
-        $d = $this->read(); $n = 0;
-        foreach ($d as $sid => [$subj, $_]) { if ($subj === $subject) { unset($d[$sid]); $n++; } }
-        $this->write($d);
-        return $n;
-    }
-
-    public function purgeExpired(int $nowMs): int
-    {
-        $d = $this->read(); $n = 0;
-        foreach ($d as $sid => [$_, $exp]) { if ($exp <= $nowMs) { unset($d[$sid]); $n++; } }
-        $this->write($d);
-        return $n;
-    }
-}
-
-/**
- * Bearer session tokens, signed by a server secret (not by any user key).
- *
- *   token = "osf1.<sid>.<subject_b64>.<issued>.<expires>.<mac>"
- *
- * Expiry lives inside the signed payload, so an expired token is rejected with
- * no I/O. Revocation consults the store, so logout is exact.
- */
-final class Session
-{
-    public const VERSION = 'osf1';
-    public const DEFAULT_TTL_MS = 3600000; // 1 hour
-
-    /** Generate a server signing secret (hex). Persist it outside source control. */
-    public static function newSecret(int $bytes = 32): string { return bin2hex(random_bytes($bytes)); }
-
-    private static function b64(string $raw): string { return rtrim(strtr(base64_encode($raw), '+/', '-_'), '='); }
-
-    private static function unb64(string $s): string
-    {
-        return base64_decode(str_pad(strtr($s, '-_', '+/'), (int) (ceil(strlen($s) / 4) * 4), '=')) ?: '';
-    }
-
-    private static function payload(string $sid, string $sub, int $iss, int $exp): string
-    {
-        return self::VERSION . "|{$sid}|{$sub}|{$iss}|{$exp}";
-    }
-
-    private static function mac(string $secretHex, string $payload): string
-    {
-        return hash_hmac('sha256', $payload, hex2bin($secretHex));
-    }
-
-    /** Mint a token. Call after a successful login. */
-    public static function issue(
-        string $subject, int $nowMs, string $secretHex,
-        ?SessionStore $store = null, int $ttlMs = self::DEFAULT_TTL_MS
-    ): string {
-        if ($ttlMs <= 0) throw new \InvalidArgumentException('ttlMs must be positive');
-        $sid = bin2hex(random_bytes(16));
-        $sub = self::b64($subject);
-        $exp = $nowMs + $ttlMs;
-        $payload = self::payload($sid, $sub, $nowMs, $exp);
-        $store?->add($sid, $subject, $exp);
-        return str_replace('|', '.', $payload) . '.' . self::mac($secretHex, $payload);
-    }
-
-    /**
-     * Verify a token.
-     *
-     * @return array{sid:string,subject:string,issued:int,expires:int}|null
-     */
-    public static function verify(
-        string $token, int $nowMs, string $secretHex, ?SessionStore $store = null
-    ): ?array {
-        [$s, $reason] = self::inspect($token, $nowMs, $secretHex, $store);
+        $s = $this->db->prepare(str_replace('{t}', $this->table, $sql));
+        $s->execute($a);
         return $s;
     }
 
-    /**
-     * Verify and also report why it failed — for server-side logs only.
-     *
-     * @return array{0: ?array, 1: ?string}
-     */
-    public static function inspect(
-        string $token, int $nowMs, string $secretHex, ?SessionStore $store = null
-    ): array {
-        $p = explode('.', $token);
-        if (count($p) !== 6 || $p[0] !== self::VERSION) return [null, 'malformed'];
-        [, $sid, $sub, $iss, $exp, $mac] = $p;
-        if (!ctype_digit($iss) || !ctype_digit($exp)) return [null, 'malformed'];
-
-        if (!hash_equals(self::mac($secretHex, self::payload($sid, $sub, (int) $iss, (int) $exp)), $mac)) {
-            return [null, 'bad_signature'];
-        }
-        if ($nowMs >= (int) $exp) return [null, 'expired'];
-        if ($store !== null && !$store->isLive($sid)) return [null, 'revoked'];
-
-        return [[
-            'sid' => $sid, 'subject' => self::unb64($sub),
-            'issued' => (int) $iss, 'expires' => (int) $exp,
-        ], null];
-    }
-
-    /** Slide the expiry: issues a fresh token and kills the old session id. */
-    public static function refresh(
-        string $token, int $nowMs, string $secretHex,
-        ?SessionStore $store = null, int $ttlMs = self::DEFAULT_TTL_MS
-    ): ?string {
-        $s = self::verify($token, $nowMs, $secretHex, $store);
-        if ($s === null) return null;
-        $store?->drop($s['sid']);
-        return self::issue($s['subject'], $nowMs, $secretHex, $store, $ttlMs);
-    }
-
-    /** Log out. True if a live session was ended. */
-    public static function revoke(string $token, string $secretHex, SessionStore $store): bool
+    public function put(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): void
     {
-        $p = explode('.', $token);
-        if (count($p) !== 6 || $p[0] !== self::VERSION) return false;
-        [, $sid, $sub, $iss, $exp, $mac] = $p;
-        // check the signature so nobody can revoke arbitrary session ids
-        if (!hash_equals(self::mac($secretHex, self::payload($sid, $sub, (int) $iss, (int) $exp)), $mac)) {
-            return false;
-        }
-        $live = $store->isLive($sid);
-        $store->drop($sid);
-        return $live;
+        $this->delete($kind, $id);
+        $this->add($kind, $id, $val, $ttlMs, $grp);
     }
 
-    /** Log a subject out everywhere. Returns how many sessions ended. */
-    public static function revokeAll(string $subject, SessionStore $store): int
+    public function add(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): bool
     {
-        return $store->dropSubject($subject);
+        $this->run('DELETE FROM {t} WHERE kind=? AND id=? AND exp>0 AND exp<=?', [$kind, $id, now_ms()]);
+        // MySQL has no ON CONFLICT; PostgreSQL would abort a surrounding transaction on an error.
+        $tail = $this->db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql' ? '' : ' ON CONFLICT DO NOTHING';
+        try {
+            return $this->run('INSERT INTO {t} (kind,id,grp,val,exp) VALUES (?,?,?,?,?)' . $tail,
+                [$kind, $id, $grp, $val, $ttlMs === null ? 0 : now_ms() + $ttlMs])->rowCount() === 1;
+        } catch (\PDOException $e) {
+            if (str_starts_with((string) $e->getCode(), '23')) return false;    // unique constraint
+            throw $e;
+        }
+    }
+
+    public function get(string $kind, string $id): ?string
+    {
+        $v = $this->run('SELECT val FROM {t} WHERE kind=? AND id=? AND (exp=0 OR exp>?)', [$kind, $id, now_ms()])->fetchColumn();
+        return $v === false ? null : (string) $v;
+    }
+
+    public function take(string $kind, string $id): ?string
+    {
+        $v = $this->get($kind, $id);
+        return $v !== null && $this->delete($kind, $id) ? $v : null;
+    }
+
+    public function delete(string $kind, string $id): bool
+    {
+        return $this->run('DELETE FROM {t} WHERE kind=? AND id=?', [$kind, $id])->rowCount() === 1;
+    }
+
+    public function deleteGroup(string $kind, string $grp): int
+    {
+        return $this->run('DELETE FROM {t} WHERE kind=? AND grp=?', [$kind, $grp])->rowCount();
+    }
+
+    public function purge(): int { return $this->run('DELETE FROM {t} WHERE exp>0 AND exp<=?', [now_ms()])->rowCount(); }
+}
+
+/** One small file per entry; needs no database. Keep the directory outside the web root. */
+final class FileStore implements Store
+{
+    public function __construct(private readonly string $dir)
+    {
+        if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) throw new OsfException("cannot create {$dir}");
+    }
+
+    private function path(string $kind, string $id): string { return "{$this->dir}/{$kind}-" . hash('sha256', $id); }
+
+    private function load(string $file): ?array
+    {
+        $s = @file_get_contents($file);
+        $d = $s === false ? null : json_decode($s, true);
+        return is_array($d) && ($d[0] === 0 || $d[0] > now_ms()) ? $d : null;
+    }
+
+    private function temp(string $val, ?int $ttlMs, string $grp): string
+    {
+        $tmp = "{$this->dir}/tmp-" . bin2hex(random_bytes(12));
+        $s = json_encode([$ttlMs === null ? 0 : now_ms() + $ttlMs, $grp, $val], JSON_THROW_ON_ERROR);
+        if (file_put_contents($tmp, $s) !== strlen($s)) throw new OsfException('write error');
+        chmod($tmp, 0600);
+        return $tmp;
+    }
+
+    public function put(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): void
+    {
+        rename($this->temp($val, $ttlMs, $grp), $this->path($kind, $id));
+    }
+
+    public function add(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): bool
+    {
+        $f = $this->path($kind, $id);
+        if (is_file($f) && $this->load($f) === null) @unlink($f);
+        $tmp = $this->temp($val, $ttlMs, $grp);
+        $ok = @link($tmp, $f);                       // atomic: fails if the name exists
+        unlink($tmp);
+        return $ok;
+    }
+
+    public function get(string $kind, string $id): ?string { return $this->load($this->path($kind, $id))[2] ?? null; }
+
+    public function take(string $kind, string $id): ?string
+    {
+        $mine = "{$this->dir}/tmp-" . bin2hex(random_bytes(12));
+        if (!@rename($this->path($kind, $id), $mine)) return null;   // atomic: one winner
+        $d = $this->load($mine);
+        unlink($mine);
+        return $d[2] ?? null;
+    }
+
+    public function delete(string $kind, string $id): bool { return @unlink($this->path($kind, $id)); }
+
+    public function deleteGroup(string $kind, string $grp): int
+    {
+        $n = 0;
+        foreach (glob("{$this->dir}/{$kind}-*") ?: [] as $f) {
+            if (($this->load($f)[1] ?? null) === $grp && @unlink($f)) $n++;
+        }
+        return $n;
+    }
+
+    public function purge(): int
+    {
+        if (random_int(1, 50) !== 1) return 0;       // scanning a directory is slow; do it now and then
+        $n = 0;
+        foreach (glob("{$this->dir}/*-*") ?: [] as $f) {
+            if ((str_contains($f, '/tmp-') ? filemtime($f) < time() - 3600 : $this->load($f) === null) && @unlink($f)) $n++;
+        }
+        return $n;
     }
 }
 
 // ---------------------------------------------------------------------------
-// Auth — login + session, wired together
+// Passwordless mutual login (spec section 8)
 // ---------------------------------------------------------------------------
 
-/**
- * Server-side OSF login and session manager.
- *
- * The client holds the key and does not transmit it during login (it is shared
- * with the server once, at enrollment); `prove()` is the only call
- * that touches it and belongs on the client side. The server holds the
- * registration records and the session secret.
- */
-final class Auth
-{
-    private array $challenges = [];
+function uid(string $user): string { return hash('sha256', $user); }
+function is_nonce(mixed $s): bool { return is_string($s) && preg_match('/^[0-9a-f]{64}$/D', $s) === 1; }
 
+final class LoginServer
+{
+    private const CHALLENGE_TTL_MS = 60000;
+    private readonly Key $m;
+
+    /** $master encrypts user keys at rest. Keep it out of the database, e.g. in an environment variable.
+     *  $site is the address users connect to, e.g. 'https://example.com'. Set it: without it, a site that relays messages
+     *  between a user and this server in real time can take over the login. Do not take it from the Host header. */
     public function __construct(
-        private string $serverSecret,
-        /** @var array<string, array> subject => record. SECRET. */
-        private array &$records,
-        private SessionStore $store = new MemorySessionStore(),
-        private float $deltaMs = 500.0,
-        private int $sessionTtlMs = Session::DEFAULT_TTL_MS,
+        #[\SensitiveParameter] Key|string $master, private readonly Store $store,
+        private readonly int $deltaMs = 5000, private readonly int $sessionTtlMs = 43200000,
+        private readonly string $site = '',
+    ) { $this->m = Key::of($master); }
+
+    /** Create a user. Returns the key; deliver it once over a protected channel (HTTPS). */
+    public function enroll(string $user, #[\SensitiveParameter] Key|string|null $key = null): string
+    {
+        $text = Key::of($key ?? Key::new())->text();
+        if (!$this->store->add('user', uid($user), encrypt($this->m, $text, 'user|' . $user))) throw new AlreadyEnrolled($user);
+        return $text;
+    }
+
+    public function isEnrolled(string $user): bool { return $this->store->get('user', uid($user)) !== null; }
+
+    public function remove(string $user): void
+    {
+        $this->store->delete('user', uid($user));
+        $this->logoutEverywhere($user);
+    }
+
+    private function userKey(string $user): ?Key
+    {
+        $rec = $this->store->get('user', uid($user));
+        return $rec === null ? null : Key::parse(decrypt($this->m, $rec, 'user|' . $user));
+    }
+
+    /** @return array{id:string,nonce:string,time:int,proof:string} */
+    public function challenge(mixed $user, mixed $clientNonce): array
+    {
+        if (!is_string($user) || preg_match('/^.{1,256}$/Dsu', $user) !== 1 || !is_nonce($clientNonce)) throw new Rejected('malformed');
+        $this->store->purge();
+        $key = $this->userKey($user) ?? Key::raw(0, $this->m->mac('dummy|' . $user));
+        [$id, $sn, $ts] = [bin2hex(random_bytes(16)), bin2hex(random_bytes(32)), now_ms()];
+        $this->store->put('chal', $id, json_encode([$user, $clientNonce, $sn, $ts], JSON_THROW_ON_ERROR), self::CHALLENGE_TTL_MS);
+        return ['id' => $id, 'nonce' => $sn, 'time' => $ts, 'proof' => tag($key, $ts, $sn, 'login-s', uid($user) . "|{$id}|{$clientNonce}|{$this->site}")];
+    }
+
+    /** Check the client's answer. Returns a session token or null. */
+    public function login(mixed $answer): ?string
+    {
+        if (!is_array($answer) || !is_string($answer['id'] ?? null) || !is_int($answer['time'] ?? null)) return null;
+        $rec = $this->store->take('chal', $answer['id']);        // single use, consumed even on failure
+        if ($rec === null) return null;
+        [$user, $cn, $sn, $ts] = json_decode($rec, true);
+        $key = $this->userKey($user);
+        $age = now_ms() - $answer['time'];
+        if ($key === null || $answer['time'] < $ts || $age < -1000 || $age > $this->deltaMs) return null;
+        if (!verify_tag($key, $answer['time'], $cn, $answer['tag'] ?? null, 'login-c', uid($user) . "|{$answer['id']}|{$sn}|{$this->site}")) return null;
+        $token = bin2hex(random_bytes(32));                      // only its hash is stored
+        $this->store->put('sess', uid($token), $user, $this->sessionTtlMs, uid($user));
+        return $token;
+    }
+
+    public function whoami(mixed $token): ?string { return is_nonce($token) ? $this->store->get('sess', uid($token)) : null; }
+    public function logout(mixed $token): bool { return is_nonce($token) && $this->store->delete('sess', uid($token)); }
+    public function logoutEverywhere(string $user): int { return $this->store->deleteGroup('sess', uid($user)); }
+}
+
+/** For PHP programs that log in to another server. Browsers use js/osf.js. */
+final class LoginClient
+{
+    private readonly Key $k;
+    private ?string $cn = null;
+
+    /** $site is the address this program is connected to (scheme and host). Never take it from the server's answer. */
+    public function __construct(private readonly string $user, #[\SensitiveParameter] Key|string $key, private readonly string $site = '') { $this->k = Key::of($key); }
+
+    public function start(): array { return ['user' => $this->user, 'nonce' => $this->cn = bin2hex(random_bytes(32))]; }
+
+    /** Verifies the server first; only then produces our own proof. */
+    public function answer(array $hello): array
+    {
+        $cn = $this->cn ?? throw new OsfException('call start() first');
+        $this->cn = null;
+        if (!is_int($hello['time'] ?? null) || !is_string($hello['id'] ?? null) || !is_nonce($hello['nonce'] ?? null)) {
+            throw new ServerNotAuthentic('malformed server answer');
+        }
+        $u = uid($this->user);
+        if (!verify_tag($this->k, $hello['time'], $hello['nonce'], $hello['proof'] ?? null, 'login-s', "{$u}|{$hello['id']}|{$cn}|{$this->site}")) {
+            throw new ServerNotAuthentic('server proof is wrong or made for another site');
+        }
+        return ['id' => $hello['id'], 'time' => $hello['time'], 'tag' => tag($this->k, $hello['time'], $cn, 'login-c', "{$u}|{$hello['id']}|{$hello['nonce']}|{$this->site}")];
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Transactions
+// ---------------------------------------------------------------------------
+
+/** Sorted keys, no spaces; amounts must be integers or strings. */
+function canonical_tx(array $tx): string
+{
+    $norm = function (mixed $v) use (&$norm): mixed {
+        if (is_float($v)) throw new \InvalidArgumentException('use integers (smallest unit) or strings for amounts, not floats');
+        if (is_int($v) && abs($v) > MAX_T) throw new \InvalidArgumentException('integer too large for JSON in other languages: use a string');
+        if (!is_array($v)) return $v;
+        if (!array_is_list($v)) ksort($v, SORT_STRING);
+        return array_map($norm, $v);
+    };
+    return json_encode($norm($tx), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR);
+}
+
+final class TxVerifier
+{
+    public function __construct(private readonly Store $store, private readonly int $maxAgeMs = 60000) {}
+
+    /** Accepts each signed transaction once. */
+    public function accept(#[\SensitiveParameter] Key|string $key, array $tx, string $token): bool
+    {
+        return verify($key, canonical_tx($tx), $token, 'tx', $this->maxAgeMs)
+            && $this->store->add('tx', hash('sha256', $token), '1', $this->maxAgeMs * 2 + 2000);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Device link (spec section 9), suite X25519. For long-running PHP programs (CLI).
+// PHP has no ML-KEM yet, so peers in other languages must also choose suite "X25519".
+// ---------------------------------------------------------------------------
+
+/** A planet token made for one connection (patent: 플래닛 토큰). All angles are 8-byte strings. */
+final class PlanetToken
+{
+    public function __construct(
+        public readonly string $addr, public readonly int $t1, private readonly string $lon, private readonly string $lat,
+        private readonly string $az, private readonly string $wh, private readonly string $wv,
     ) {}
 
-    // -- enrollment ---------------------------------------------------------
-
-    /** @return array{0: Key, 1: array} the client's key and the server's record */
-    public function enroll(string $subject): array
+    private static function address(int $t1, string $lon, string $lat, string $az): string
     {
-        $key = Key::generate();
-        $this->records[$subject] = $key->toRecord();
-        return [$key, $key->toRecord()];
+        return hash('sha256', LABEL . "|addr|{$t1}|" . bin2hex($lon) . '|' . bin2hex($lat) . '|' . bin2hex($az));
     }
 
-    public function registerRecord(string $subject, array $record): void
+    /** Give the stored planet a fresh random axis and express its point relative to that axis. */
+    public static function create(Key $key, string $dev, int $t1): self
     {
-        $this->records[$subject] = $record;
+        [$plon, $plat] = $key->planet($dev);
+        $frac = function (string $b): float { $w = unpack('N2', $b); return ($w[1] + $w[2] / 4294967296) / 4294967296; };
+        $q = function (float $rad): string {
+            $f = $rad / (2 * M_PI);
+            $f = ($f - floor($f)) * 4294967296;
+            $hi = (int) floor($f);
+            return pack('N2', $hi & 0xffffffff, (int) floor(($f - $hi) * 4294967296));
+        };
+        $dot = fn(array $a, array $b) => $a[0] * $b[0] + $a[1] * $b[1] + $a[2] * $b[2];
+        $cross = fn(array $a, array $b) => [$a[1] * $b[2] - $a[2] * $b[1], $a[2] * $b[0] - $a[0] * $b[2], $a[0] * $b[1] - $a[1] * $b[0]];
+        $lat = asin(max(-1.0, min(1.0, $frac($plat) * 2 - 1)));
+        $lon = $frac($plon) * 2 * M_PI;
+        $pt = [cos($lat) * cos($lon), cos($lat) * sin($lon), sin($lat)];
+        $z = $frac(random_bytes(8)) * 2 - 1;
+        $a = $frac(random_bytes(8)) * 2 * M_PI;
+        $s = sqrt(max(0.0, 1 - $z * $z));
+        $ax = [$s * cos($a), $s * sin($a), $z];
+        $e1 = $cross($ax, abs($z) < 0.9 ? [0.0, 0.0, 1.0] : [1.0, 0.0, 0.0]);
+        $n = sqrt($dot($e1, $e1));
+        $e1 = [$e1[0] / $n, $e1[1] / $n, $e1[2] / $n];
+        $e2 = $cross($ax, $e1);
+        $nlon = $q(atan2($dot($pt, $e2), $dot($pt, $e1)));
+        $nlat = $q(asin(max(-1.0, min(1.0, $dot($pt, $ax)))));
+        $naz = rotate($q(atan2($e1[2], $e2[2])), random_bytes(8), 1);
+        $odd = function (): string { $b = random_bytes(8); $b[7] = chr(ord($b[7]) | 1); return $b; };
+        return new self(self::address($t1, $nlon, $nlat, $naz), $t1, $nlon, $nlat, $naz, $odd(), $odd());
     }
 
-    public function isEnrolled(string $subject): bool { return isset($this->records[$subject]); }
-
-    // -- login --------------------------------------------------------------
-
-    /** Step 1 (server): issue a one-time challenge. */
-    public function challenge(?int $nowMs = null): array
+    /** lon . lat . az after rotating from t1 to t (24 bytes) */
+    public function at(int $t): string
     {
-        $now = $nowMs ?? Core::now();
-        $ch = ['nonce' => Core::nonce(32), 'issued_at' => $now];
-        $this->challenges[$ch['nonce']] = $ch;
-        return $ch;
+        return rotate($this->lon, $this->wh, $t - $this->t1) . rotate($this->lat, $this->wv, $t - $this->t1) . $this->az;
     }
 
-    /** Step 2 (client): answer with the key. K never leaves the client. */
-    public static function prove(Key $key, array $challenge, ?int $nowMs = null): array
+    public function predict(int $t): string
     {
-        $now = $nowMs ?? Core::now();
-        return [
-            'client_ts' => $now,
-            'nonce'     => $challenge['nonce'],
-            'tag'       => Core::stateHash($key, $now, $challenge['nonce']),
-        ];
+        return hash('sha256', LABEL . "|pred|{$this->addr}|{$t}|" . implode('|', str_split(bin2hex($this->at($t)), 16)));
     }
 
-    /** Step 3 (server): verify, then issue a session token. Null on failure. */
-    public function login(string $subject, array $challenge, array $proof, ?int $nowMs = null): ?string
+    public function info(): string
     {
-        $now = $nowMs ?? Core::now();
-        $issued = $this->challenges[$challenge['nonce']] ?? null;
-        unset($this->challenges[$challenge['nonce']]);   // one-time, consumed either way
-        if ($issued === null) return null;
-        if (!isset($this->records[$subject])) return null;
-        if (($proof['nonce'] ?? null) !== $issued['nonce']) return null;
-        if (abs($proof['client_ts'] - $issued['issued_at']) > $this->deltaMs) return null;
-        if (abs($now - $proof['client_ts']) > $this->deltaMs) return null;
-
-        $key = Key::fromRecord($this->records[$subject]);
-        $expected = Core::stateHash($key, (int) $proof['client_ts'], $issued['nonce']);
-        if (!hash_equals($expected, (string) $proof['tag'])) return null;
-
-        return Session::issue($subject, $now, $this->serverSecret, $this->store, $this->sessionTtlMs);
+        return "{$this->addr}|{$this->t1}|" . implode('|', array_map('bin2hex', [$this->lon, $this->lat, $this->az, $this->wh, $this->wv]));
     }
 
-    // -- session ------------------------------------------------------------
-
-    /** Subject for a valid token, else null. Call on every protected request. */
-    public function whoami(string $token, ?int $nowMs = null): ?string
+    public static function parse(string $s): self
     {
-        $s = Session::verify($token, $nowMs ?? Core::now(), $this->serverSecret, $this->store);
-        return $s['subject'] ?? null;
+        $f = explode('|', $s);
+        if (count($f) !== 7) throw new Rejected('malformed');
+        for ($i = 2; $i < 7; $i++) if (!preg_match('/^[0-9a-f]{16}$/D', $f[$i])) throw new Rejected('malformed');
+        $t1 = parse_t($f[1]);
+        $v = array_map('hex2bin', array_slice($f, 2));
+        if (!hash_equals(self::address($t1, $v[0], $v[1], $v[2]), $f[0])) throw new Rejected('token address mismatch');
+        return new self($f[0], $t1, ...$v);
+    }
+}
+
+/** Established channel. Losing or reordering frames is harmless. */
+final class Channel
+{
+    private const WINDOW = 1024;
+    private int $seq = 0;
+    private int $hi = -1;
+    private array $seen = [];
+
+    /** @internal */
+    public function __construct(
+        private string $tk, private string $rk, private readonly PlanetToken $tt, private readonly PlanetToken $rt,
+        private readonly float $base, private readonly float $mono, private readonly int $deltaMs, public readonly int $expires, public readonly string $session,
+    ) {}
+
+    public function time(): int { return (int) ($this->base + mono_ms() - $this->mono); }
+
+    public function seal(string $data, int $type = 0): string
+    {
+        $t = $this->time();
+        if ($this->tk === '' || $t >= $this->expires || $this->seq >= 4294967296) throw new OsfException('channel expired: make a new link');
+        $seq = $this->seq++;
+        return self::frame($this->tk, $this->tt, $type, $seq, $t, $data);
     }
 
-    public function session(string $token, ?int $nowMs = null): ?array
+    /** @internal exposed for the known-answer tests */
+    public static function frame(string $k, PlanetToken $tok, int $type, int $seq, int $t, string $data): string
     {
-        return Session::verify($token, $nowMs ?? Core::now(), $this->serverSecret, $this->store);
+        $head = chr(1) . chr($type) . pack('J2', $seq, $t);
+        return $head . gcm_seal(hm($k, $head . $tok->at($t)), "\0\0\0\0" . pack('J', $seq), $data, $head);
     }
 
-    public function refresh(string $token, ?int $nowMs = null): ?string
-    {
-        return Session::refresh($token, $nowMs ?? Core::now(), $this->serverSecret, $this->store, $this->sessionTtlMs);
-    }
+    public function open(string $frame): string { return $this->openTyped($frame)[1]; }
 
-    public function logout(string $token): bool
+    /** @return array{0:int,1:string} type and data; throws Rejected malformed|expired|stale|replay|forged */
+    public function openTyped(string $frame): array
     {
-        return Session::revoke($token, $this->serverSecret, $this->store);
-    }
-
-    public function logoutEverywhere(string $subject): int
-    {
-        return Session::revokeAll($subject, $this->store);
-    }
-
-    public function purge(?int $nowMs = null): int
-    {
-        $now = $nowMs ?? Core::now();
-        $n = 0;
-        foreach ($this->challenges as $nonce => $c) {
-            if ($now - $c['issued_at'] > max($this->deltaMs * 4, 30000)) { unset($this->challenges[$nonce]); $n++; }
+        if (strlen($frame) < 34 || $frame[0] !== "\1") throw new Rejected('malformed');
+        $head = substr($frame, 0, 18);
+        [, $seq, $t] = unpack('J2', $head, 2);
+        $now = $this->time();
+        if ($this->rk === '' || $now >= $this->expires) throw new Rejected('expired');
+        if ($t < 0 || $t > MAX_T || abs($now - $t) > $this->deltaMs) throw new Rejected('stale');
+        if ($seq < 0 || $seq >= 4294967296 || $seq <= $this->hi - self::WINDOW || isset($this->seen[$seq])) throw new Rejected('replay');
+        $data = gcm_open(hm($this->rk, $head . $this->rt->at($t)), "\0\0\0\0" . pack('J', $seq), substr($frame, 18), $head)
+            ?? throw new Rejected('forged');
+        $this->seen[$seq] = true;                         // state changes only after authentication
+        if ($seq > $this->hi) {
+            $this->hi = $seq;
+            if (count($this->seen) > 2 * self::WINDOW) {
+                $this->seen = array_filter($this->seen, fn(int $s) => $s > $seq - self::WINDOW, ARRAY_FILTER_USE_KEY);
+            }
         }
-        return $this->store->purgeExpired($now) + $n;
+        return [ord($frame[1]), $data];
     }
+
+    public function close(): void { $this->tk = $this->rk = ''; }
+}
+
+/** Handshake: connect()->hello(), then pass messages through step() until it returns null. */
+final class Link
+{
+    private const SUITE = 'X25519';
+    private int $n = 0;
+    private bool $dead = false;
+    public ?Channel $channel = null;
+    public ?float $rttMs = null;
+    private string $x, $m1, $th, $prk, $hsA, $hsB;
+    private int $tb, $ta, $peerT;
+    private float $mono, $peerM, $start;
+    private PlanetToken $t1, $t2;
+
+    private function __construct(
+        private readonly Key $k, private readonly string $me, private readonly string $peer, private readonly bool $ini,
+        private readonly int $deltaMs, private readonly int $activeMs, private readonly ?float $maxRttMs,
+    ) {
+        foreach ([$me, $peer] as $id) {
+            if (!preg_match('/^[^|\n]{1,128}$/Du', $id)) throw new \InvalidArgumentException('bad device id');
+        }
+        if ($me === $peer) throw new \InvalidArgumentException('the two device ids must differ');
+    }
+
+    public static function connect(#[\SensitiveParameter] Key|string $key, string $me, string $peer, int $deltaMs = 2000, int $activeMs = 3600000, ?float $maxRttMs = null): self
+    {
+        return new self(Key::of($key), $me, $peer, true, $deltaMs, $activeMs, $maxRttMs);
+    }
+
+    public static function accept(#[\SensitiveParameter] Key|string $key, string $me, string $peer, int $deltaMs = 2000, int $activeMs = 3600000, ?float $maxRttMs = null): self
+    {
+        return new self(Key::of($key), $me, $peer, false, $deltaMs, $activeMs, $maxRttMs);
+    }
+
+    public function hello(): string
+    {
+        if (!$this->ini || $this->n !== 0) throw new OsfException('hello() is the first call on the connecting side');
+        $this->x = random_bytes(32);
+        $nb = bin2hex(random_bytes(32));
+        $this->tb = now_ms();
+        $this->m1 = '1|' . self::SUITE . "|{$this->peer}|{$this->me}|{$nb}|{$this->tb}|" . bin2hex(sodium_crypto_scalarmult_base($this->x));
+        $this->mono = $this->start = mono_ms();
+        $this->n = 1;
+        return self::js(['m' => $this->m1, 'tag' => tag($this->k, $this->tb, $nb, 'link1', hash('sha256', $this->m1))]);
+    }
+
+    public function step(string $msg): ?string
+    {
+        if ($this->dead) throw new Rejected('handshake already failed');
+        if ($this->n > 0 && mono_ms() - $this->start > 30000) {
+            $this->dead = true;
+            throw new Rejected('handshake took too long');
+        }
+        try {
+            return match ([$this->ini, $this->n]) {
+                [false, 0] => $this->on1($msg), [true, 1] => $this->on2($msg), [false, 2] => $this->on3($msg),
+                [true, 3] => $this->on4($msg), [false, 4] => $this->on5($msg), [true, 5] => $this->on6($msg),
+                default => throw new OsfException('unexpected message'),
+            };
+        } catch (Rejected $e) {
+            $this->dead = true;
+            throw $e;
+        } catch (\SodiumException | \InvalidArgumentException) {
+            $this->dead = true;
+            throw new Rejected('handshake failed');
+        }
+    }
+
+    private static function js(array $a): string { return json_encode($a, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); }
+
+    /** @return string[] the '|' separated fields of m and the second member */
+    private static function envelope(string $msg, string $second, int $fields): array
+    {
+        $d = json_decode($msg, true);
+        if (!is_array($d) || !is_string($d['m'] ?? null) || !is_string($d[$second] ?? null)) throw new Rejected('malformed');
+        $f = explode('|', $d['m']);
+        if (count($f) !== $fields || $f[0] !== '1' || !preg_match('/^[0-9a-f]{64}$/D', $f[$fields - 1])) throw new Rejected('malformed');
+        return [$d['m'], $d[$second], $f];
+    }
+
+    private function on1(string $msg): string
+    {
+        [$m1, $tag, $f] = self::envelope($msg, 'tag', 7);
+        [, $suite, $a, $b, $nb, $tb, $pk] = $f;
+        if (!verify_tag($this->k, parse_t($tb), $nb, $tag, 'link1', hash('sha256', $m1))) throw new Rejected('request not authentic');
+        if ($suite !== self::SUITE || $a !== $this->me || $b !== $this->peer) throw new Rejected('wrong suite or identity');
+        $x = random_bytes(32);
+        $ss = sodium_crypto_scalarmult($x, hex2bin($pk));
+        // The wall clock is read once; a later clock correction cannot disturb the link.
+        $this->ta = $this->peerT = now_ms();
+        $this->mono = $this->start = $this->peerM = mono_ms();
+        $m2 = '1|' . bin2hex(random_bytes(32)) . "|{$this->ta}|" . bin2hex(sodium_crypto_scalarmult_base($x));
+        $this->keys($m1, $m2, $ss);
+        $this->t1 = PlanetToken::create($this->k, $this->me, $this->ta);              // claim 9 (a)
+        $this->n = 2;
+        return self::js(['m' => $m2, 'box' => $this->sealHs($this->hsA, 2, $this->t1->info())]);
+    }
+
+    private function on2(string $msg): string
+    {
+        $now = mono_ms();
+        $rtt = $now - $this->mono;
+        [$m2, $box, $f] = self::envelope($msg, 'box', 4);
+        $this->keys($this->m1, $m2, sodium_crypto_scalarmult($this->x, hex2bin($f[3])));
+        $this->x = '';
+        $this->t1 = PlanetToken::parse($this->openHs($this->hsA, 2, $box));
+        if ($this->t1->t1 !== parse_t($f[2])) throw new Rejected('malformed');
+        $this->sample($rtt, $this->t1->t1);
+        $t2 = $this->t1->t1 + (int) (mono_ms() - $now);          // never ahead of the peer's clock
+        $this->n = 3;
+        $this->mono = mono_ms();
+        return $this->sealHs($this->hsB, 3, "{$t2}|" . $this->t1->predict($t2));      // claim 9 (b)
+    }
+
+    private function on3(string $msg): string
+    {
+        $rtt = mono_ms() - $this->mono;
+        $this->checkPrediction($this->openHs($this->hsB, 3, $msg), $this->t1, $this->ta + $rtt + 50);
+        $this->sample($rtt);
+        $this->n = 4;
+        $this->mono = mono_ms();
+        return $this->sealHs($this->hsA, 4, 'connect|' . $this->linktime());
+    }
+
+    private function on4(string $msg): string
+    {
+        $rtt = mono_ms() - $this->mono;
+        $f = explode('|', $this->openHs($this->hsA, 4, $msg));
+        if (count($f) !== 2 || $f[0] !== 'connect') throw new Rejected('malformed');
+        $this->sample($rtt, parse_t($f[1]));
+        $this->relayCheck();
+        $this->t2 = PlanetToken::create($this->k, $this->me, $this->linktime());        // claim 9 (c)
+        $this->n = 5;
+        return $this->sealHs($this->hsB, 5, $this->t2->info());
+    }
+
+    private function on5(string $msg): string
+    {
+        $rtt = mono_ms() - $this->mono;
+        $this->t2 = PlanetToken::parse($this->openHs($this->hsB, 5, $msg));
+        $this->sample($rtt);
+        $this->relayCheck();
+        $t2 = max($this->t2->t1, $this->linktime());
+        $out = $this->sealHs($this->hsA, 6, "{$t2}|" . $this->t2->predict($t2));
+        $this->finish();
+        return $out;
+    }
+
+    private function on6(string $msg): ?string
+    {
+        $this->checkPrediction($this->openHs($this->hsA, 6, $msg), $this->t2, $this->linktime() + $this->rttMs + 50);
+        $this->finish();
+        return null;
+    }
+
+    private function checkPrediction(string $m, PlanetToken $tok, float $latest): void
+    {
+        $f = explode('|', $m);
+        $t = parse_t($f[0]);
+        if (count($f) !== 2 || $t < $tok->t1 || $t > $latest || !hash_equals($tok->predict($t), $f[1])) throw new Rejected('prediction does not match');
+    }
+
+    private function linktime(?float $now = null): int { return (int) ($this->peerT + ($now ?? mono_ms()) - $this->peerM); }
+
+    /** Keep the shortest of two round trips: its midpoint estimate is wrong by at most rtt/2. */
+    private function sample(float $rtt, ?int $peerT = null): void
+    {
+        if ($this->rttMs !== null && $rtt >= $this->rttMs) return;
+        $this->rttMs = $rtt;
+        if ($peerT !== null) [$this->peerT, $this->peerM] = [$peerT, $this->mono + $rtt / 2];
+    }
+
+    private function relayCheck(): void
+    {
+        if ($this->maxRttMs !== null && $this->rttMs > $this->maxRttMs) throw new Rejected('round trip too long (possible relay)');
+    }
+
+    private function keys(string $m1, string $m2, string $ikm): void
+    {
+        $this->th = hash('sha256', "{$m1}\n{$m2}", true);
+        $this->prk = hm($this->k->mac(LABEL . '|link|' . bin2hex($this->th)), $ikm);
+        $this->hsA = hm($this->prk, 'osf hs a>b' . $this->th . "\1");
+        $this->hsB = hm($this->prk, 'osf hs b>a' . $this->th . "\1");
+    }
+
+    private function sealHs(string $k, int $n, string $s): string { return bin2hex(gcm_seal($k, str_repeat("\0", 11) . chr($n), $s, $this->th)); }
+
+    private function openHs(string $k, int $n, string $hex): string
+    {
+        if (strlen($hex) % 2 || !ctype_xdigit($hex)) throw new Rejected('malformed');
+        return gcm_open($k, str_repeat("\0", 11) . chr($n), hex2bin($hex), $this->th) ?? throw new Rejected('handshake failed');
+    }
+
+    private function finish(): void
+    {
+        $th = hash('sha256', $this->th . hash('sha256', $this->t1->info(), true) . hash('sha256', $this->t2->info(), true), true);
+        $ka = hm($this->prk, 'osf ch a>b' . $th . "\1");
+        $kb = hm($this->prk, 'osf ch b>a' . $th . "\1");
+        $now = mono_ms();
+        $base = (float) $this->linktime($now);
+        $exp = min($this->t1->t1, $this->t2->t1) + $this->activeMs;
+        $s = substr(bin2hex($th), 0, 16);
+        $this->channel = $this->ini ? new Channel($kb, $ka, $this->t2, $this->t1, $base, $now, $this->deltaMs, $exp, $s)
+            : new Channel($ka, $kb, $this->t1, $this->t2, $base, $now, $this->deltaMs, $exp, $s);
+        $this->prk = $this->hsA = $this->hsB = '';
+        $this->n = 6;
+    }
+}
+
+}
+
+namespace {
+
+/** Create a key. Keep it secret: whoever has it has your access. */
+function osf_new_key(): string { return OSF\Key::new()->text(); }
+/** Encrypt text or bytes. $aad must be given again to decrypt, e.g. the row id. */
+function osf_encrypt(#[\SensitiveParameter] string $key, #[\SensitiveParameter] string $data, string $aad = ''): string { return OSF\encrypt($key, $data, $aad); }
+/** Throws OSF\Rejected if the key is wrong or anything was altered. */
+function osf_decrypt(#[\SensitiveParameter] string $key, string $box, string $aad = ''): string { return OSF\decrypt($key, $box, $aad); }
+function osf_encrypt_file(#[\SensitiveParameter] string $key, string $src, string $dst): void { OSF\file_transform($key, $src, $dst, true); }
+function osf_decrypt_file(#[\SensitiveParameter] string $key, string $src, string $dst): void { OSF\file_transform($key, $src, $dst, false); }
+function osf_sign(#[\SensitiveParameter] string $key, string $data, string $purpose = 'data'): string { return OSF\sign($key, $data, $purpose); }
+function osf_verify(#[\SensitiveParameter] string $key, string $data, string $token, string $purpose = 'data', ?int $maxAgeMs = null): bool { return OSF\verify($key, $data, $token, $purpose, $maxAgeMs); }
+function osf_lock_key(#[\SensitiveParameter] string $key, #[\SensitiveParameter] string $password): string { return OSF\lock_key($key, $password); }
+function osf_unlock_key(string $locked, #[\SensitiveParameter] string $password): string { return OSF\unlock_key($locked, $password); }
+
 }

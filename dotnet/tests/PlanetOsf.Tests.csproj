@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PlanetOsf/PlanetOsf.csproj" />
+    <ProjectReference Include="../PlanetOsf.Link/PlanetOsf.Link.csproj" />
+    <Content Include="../../kat/vectors.json;../README.md;Readme.cs" CopyToOutputDirectory="PreserveNewest" Link="data/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

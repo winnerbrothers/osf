@@ -1,0 +1,10 @@
+{
+    "name": "winnerbrothers/osf",
+    "description": "OSF: passwordless login, encryption and device links with a time-rotating shared state, built on HMAC-SHA-256, AES-256-GCM and X25519",
+    "type": "library",
+    "license": "PolyForm-Noncommercial-1.0.0",
+    "homepage": "https://github.com/winnerbrothers/osf",
+    "require": { "php": ">=8.1", "ext-hash": "*", "ext-json": "*", "ext-openssl": "*" },
+    "suggest": { "ext-sodium": "device links (OSF\\Link)", "ext-pdo": "store login data in a database" },
+    "autoload": { "files": ["php/osf.php"] }
+}

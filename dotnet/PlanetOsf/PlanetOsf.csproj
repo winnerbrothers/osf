@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>PlanetOsf</PackageId>
+    <Description>OSF (Orbital State Function): encryption, signed data and passwordless login with one shared key. Same data format as the Python, PHP, JavaScript, Rust and C versions. No dependencies.</Description>
+    <PackageTags>encryption;hmac;aes-gcm;login;authentication</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../LICENSE;../../LICENSE-COMMERCIAL.md;../../PATENTS.md;../README.md" Pack="true" PackagePath="" Visible="false" />
+  </ItemGroup>
+</Project>

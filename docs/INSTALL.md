@@ -1,161 +1,86 @@
 # Installation
 
-OSF ships as one Rust core with thin bindings, so every language produces
-byte-identical output. Pick your language below.
-
-| Target | Status | Command |
-|---|---|---|
-| **Python** | ✅ published | `pip install planet-osf` |
-| **Rust** | ✅ source | `osf-core = { git = "https://github.com/winnerbrothers/osf" }` |
-| **C / C++ / embedded** | ✅ source | build `osf-core` as a static/shared lib, include `osf.h` |
-| **PHP** | 🟡 builds in CI, not yet packaged | build from `php/`, then `extension=osf.so` |
-| **PECL / apt** | ⬜ planned | `pecl install osf` · `apt install php-osf` |
-
----
-
-## Python
+## Python 3.9+
 
 ```bash
-pip install planet-osf
+pip install planet-osf             # import name: osf
+pip install "planet-osf[hsm]"      # adds PKCS#11 hardware keys
 ```
 
-Core, login, transactions and defense command auth need **no third-party
-dependencies** (standard library only). The forward-secret messaging channel
-needs one extra package:
+The only dependency is [`cryptography`](https://cryptography.io). The post-quantum link suite is used when the installed
+`cryptography` offers ML-KEM.
+
+## PHP 8.1+
+
+One file; needs the `openssl` extension, and `sodium` for device links. Both ship with most PHP installations.
 
 ```bash
-pip install "planet-osf[messaging]"     # adds `cryptography` for ECDH + AES-GCM
+curl -O https://raw.githubusercontent.com/winnerbrothers/osf/v0.3.1/php/osf.php
 ```
 
-Verify:
+Or with Composer, straight from GitHub (the package is not on Packagist):
 
 ```bash
-python -c "import osf, time; K = osf.keygen(int(time.time()*1000)); \
-print(osf.tag(K, int(time.time()*1000), 'hello'))"
+composer config repositories.osf vcs https://github.com/winnerbrothers/osf
+composer require winnerbrothers/osf:^0.3.1
 ```
 
-Requires Python 3.9+. The distribution is named `planet-osf`; the import name
-is `osf` (like `beautifulsoup4` → `bs4`).
+## JavaScript
 
-### Optional native acceleration
-
-A PyO3 wheel (`osf_native`) exposes the same functions backed by the Rust core.
-Output is identical — the shared known-answer tests enforce it.
+One file for browsers (https or localhost), Node.js 20+, Deno and Bun.
 
 ```bash
-cd pyo3 && maturin build --release && pip install target/wheels/*.whl
+npm install github:winnerbrothers/osf#v0.3.1      # import * as osf from 'planet-osf'
 ```
 
----
+In a page, copy `js/osf.js` to your own server and import it from there. Loading security code from someone else's server
+means trusting that server.
+
+## Java 17+
+
+No dependencies. Not on Maven Central; build it once from source:
+
+```bash
+git clone -b v0.3.1 https://github.com/winnerbrothers/osf && cd osf/java && mvn install
+```
+
+Then depend on `org.winnerbrothers:planet-osf:0.3.1`. Kotlin and Scala use the same jar. Usage: [java/README.md](../java/README.md).
+
+## C# and .NET 8+
+
+Not on nuget.org; reference the projects:
+
+```bash
+git clone -b v0.3.1 https://github.com/winnerbrothers/osf
+dotnet add reference osf/dotnet/PlanetOsf/PlanetOsf.csproj
+```
+
+`PlanetOsf` has no dependencies; `PlanetOsf.Link` (device links) uses BouncyCastle for X25519. Usage: [dotnet/README.md](../dotnet/README.md).
+
+## Go 1.24+
+
+```bash
+go get github.com/winnerbrothers/osf/go@v0.3.1    # import osf "github.com/winnerbrothers/osf/go"
+```
+
+Standard library only. Usage: [go/README.md](../go/README.md).
 
 ## Rust
 
 ```toml
 [dependencies]
-osf-core = { git = "https://github.com/winnerbrothers/osf", branch = "main" }
+osf-core = { git = "https://github.com/winnerbrothers/osf", tag = "v0.3.1" }
 ```
 
-Feature flags:
+Without the default `std` feature the crate is `no_std` + `alloc`; you supply the clock and the random generator.
+CI compiles it for `thumbv7em-none-eabihf` (Cortex-M4F). It has not been run on a physical microcontroller.
 
-| Feature | Default | Pulls in |
-|---|---|---|
-| `rng` | ✅ | `getrandom` — key generation |
-| `messaging` | — | `p256`, `aes-gcm` — ECDH + AEAD |
-
-No OpenSSL: hashing and MAC come from RustCrypto, and the transcendental
-functions come from the `libm` crate, which is what makes results bit-identical
-across targets.
+## C and C++
 
 ```bash
-cargo test --all-features     # runs the KAT suite
+git clone -b v0.3.1 https://github.com/winnerbrothers/osf && cd osf/rust
+cargo build --release                             # target/release/libosf_core.a and .so / .dll
+cc ../examples/c/hello.c target/release/libosf_core.a -lpthread -ldl -lm -o hello && ./hello
 ```
 
----
-
-## C / C++ / embedded
-
-Build the core, then link against it and include the header.
-
-```bash
-cd rust
-cargo build --release
-#   target/release/libosf_core.so      (cdylib — Linux/macOS)
-#   target/release/libosf_core.a       (staticlib — firmware)
-#   target/release/osf_core.dll        (Windows)
-```
-
-```c
-#include "osf.h"            /* rust/include/osf.h */
-
-double coords[3] = {312.61, 618.95, -634.53};
-double axis[3]   = {-0.716, 0.083, 0.693};
-char   tag[OSF_OUT_LEN];
-
-if (osf_state_hash(coords, axis, 23667.67,
-                   1700000000000LL, 1700000005000LL, "nonce", tag) == OSF_OK) {
-    printf("%s\n", tag);
-}
-```
-
-Cross-compiling for a microcontroller:
-
-```bash
-rustup target add thumbv7em-none-eabihf
-cargo build --release --target thumbv7em-none-eabihf --no-default-features
-```
-
-`--no-default-features` drops `getrandom` (no OS entropy source on bare metal) —
-provision keys externally and pass them in.
-
----
-
-## PHP
-
-The extension builds in CI today but is not yet on PECL. To build it yourself:
-
-```bash
-cd php
-cargo build --release
-cp target/release/libphp_osf.so /usr/lib/php/$(php -i | grep -oP 'api\d+')/osf.so
-echo "extension=osf.so" | sudo tee /etc/php/conf.d/osf.ini
-php -r 'echo osf_version(), "\n";'
-```
-
-Requires a Rust toolchain and PHP 8.1+ development headers (`php-dev`).
-
-Planned once packaging lands:
-
-```bash
-pecl install osf
-# or
-sudo add-apt-repository ppa:winnerbrothers/osf && sudo apt install php-osf
-```
-
----
-
-## Verifying an installation
-
-Every binding is gated on one shared file, `kat/test-vectors.json`. To confirm
-your build agrees with the reference:
-
-```bash
-# Python
-cd python && python -m unittest discover -s tests -v
-
-# Rust
-cd rust && cargo test --all-features
-
-# Regenerate the vectors from the TypeScript reference (needs Node 20+)
-node kat/generate_kat.mjs --check
-```
-
----
-
-## License
-
-Free for noncommercial use under PolyForm Noncommercial 1.0.0. Commercial or
-production use requires a separate commercial license — see
-[`LICENSE-COMMERCIAL.md`](../LICENSE-COMMERCIAL.md) and [`PATENTS.md`](../PATENTS.md).
-
-Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong ·
-PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
+Header: `rust/include/osf.h`.

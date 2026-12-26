@@ -6,165 +6,149 @@
 # requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 # https://github.com/winnerbrothers/osf
 
-"""
-`Authenticator` — the batteries-included way to use OSF for login.
+"""Passwordless mutual login with server-side sessions. Spec section 8.
 
-`osf.login` and `osf.session` are the two halves: one proves possession of the
-key, the other issues and revokes the bearer token that follows. This module
-wires them together so an application deals with four calls:
-
-    auth = Authenticator()                       # server, once at startup
-    K, record = auth.enroll("alice")             # sign-up
-    challenge = auth.challenge()                 # login step 1
-    proof     = auth.prove(K, challenge)         # login step 2 (client side)
-    token     = auth.login("alice", challenge, proof)   # login step 3
-    who       = auth.whoami(token)               # every later request
-    auth.logout(token)
-
-Split of responsibilities, so this is not mistaken for more than it is:
-
-* The **client** holds ``K`` and never sends it. ``prove`` is the only call
-  that touches ``K`` and in a real deployment it runs on the client.
-* The **server** holds the registration record and the session secret. Because
-  the record *is* K, a server compromise lets the server impersonate the user —
-  this is a symmetric scheme, like TOTP seeds, not public-key. Protect the
-  record store accordingly (HSM/enclave where it matters).
-* Records are held in memory here. Point ``records`` at your own mapping
-  (dict-like: ``__getitem__``/``__setitem__``/``__contains__``/``pop``) to use a
-  database instead.
+Server:  srv = LoginServer(master_key, "osf.db")
+         key = srv.enroll("이순신")             # give this to the user once
+         hello = srv.challenge("이순신", cn)    # answer to the client's first message
+         token = srv.login(answer)             # session token or None
+Client:  c = LoginClient("이순신", key); m = c.start(); answer = c.answer(hello)
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import time
-from typing import Dict, MutableMapping, Optional, Tuple
+from typing import Dict, Optional, Union
 
-from . import login as _login, session as _session
-from .key import Key, keygen
+from . import box
+from .core import (Key, KeyLike, OsfError, Rejected, as_key, new_key, new_nonce, now_ms, tag,
+                   verify_tag)
+from .store import Store
+
+CHALLENGE_TTL_MS = 60_000
 
 
-def _now() -> int:
-    return int(time.time() * 1000)
+class AlreadyEnrolled(OsfError):
+    pass
 
 
-class Authenticator:
-    """Server-side OSF login + session manager."""
+class ServerNotAuthentic(OsfError):
+    """The server could not prove it holds this user's key. Do not continue."""
 
-    def __init__(
-        self,
-        server_secret: Optional[str] = None,
-        records: Optional[MutableMapping[str, dict]] = None,
-        store: Optional[_session.SessionStore] = None,
-        delta_ms: float = 500.0,
-        session_ttl_ms: int = _session.DEFAULT_TTL_MS,
-    ) -> None:
-        #: HMAC secret for session tokens. Persist it — regenerating logs everyone out.
-        self.server_secret = server_secret or _session.new_secret()
-        #: subject -> registration record. SECRET (each record is a key).
-        self.records: MutableMapping[str, dict] = records if records is not None else {}
-        self.store: _session.SessionStore = store or _session.MemorySessionStore()
-        self.delta_ms = delta_ms
-        self.session_ttl_ms = session_ttl_ms
-        self._challenges: Dict[str, _login.Challenge] = {}
 
-    # -- enrollment ---------------------------------------------------------
+def _uid(user: str) -> str:
+    return hashlib.sha256(user.encode()).hexdigest()
 
-    def enroll(self, subject: str, now_ms: Optional[int] = None) -> Tuple[Key, dict]:
-        """Create a key for ``subject`` and register it.
 
-        Returns ``(key, record)``. Give the **key** to the client (it is their
-        credential); the **record** is what this server stores. In a real
-        deployment the client generates the key and sends only the record.
-        """
-        now = _now() if now_ms is None else now_ms
-        key = keygen(now)
-        record = key.registration_record()
-        self.records[subject] = record
-        return key, record
+def _is_nonce(s) -> bool:
+    return isinstance(s, str) and len(s) == 64 and all(c in "0123456789abcdef" for c in s)
 
-    def register_record(self, subject: str, record: dict) -> None:
-        """Register a record produced by a client that generated its own key."""
-        self.records[subject] = record
 
-    def is_enrolled(self, subject: str) -> bool:
-        return subject in self.records
+class LoginServer:
+    """`master` encrypts user keys at rest. Keep it out of the database (environment or HSM)."""
 
-    # -- login --------------------------------------------------------------
+    def __init__(self, master: KeyLike, store: Union[str, Store] = ":memory:",
+                 delta_ms: int = 5000, session_ttl_ms: int = 12 * 3600_000, *, site: str = ""):
+        """`site` is the address users connect to, e.g. "https://example.com". Set it: without it, a site that
+        relays messages between a user and this server in real time can take over the login."""
+        self._m, self.site = as_key(master), site
+        self.store = Store(store) if isinstance(store, str) else store
+        self.delta_ms, self.session_ttl_ms = delta_ms, session_ttl_ms
 
-    def challenge(self, now_ms: Optional[int] = None) -> _login.Challenge:
-        """Step 1 (server): issue a one-time challenge."""
-        now = _now() if now_ms is None else now_ms
-        ch = _login.login_challenge(now)
-        self._challenges[ch.nonce] = ch
-        return ch
+    # -- enrolment ---------------------------------------------------------
+    def enroll(self, user: str, key: Optional[KeyLike] = None) -> str:
+        """Create a user. Returns the key; deliver it once over a protected channel (e.g. HTTPS)."""
+        text = as_key(key).text() if key is not None else new_key()
+        if not self.store.add("user", _uid(user), box.encrypt(self._m, text, aad="user|" + user)):
+            raise AlreadyEnrolled(user)
+        return text
 
-    @staticmethod
-    def prove(key: Key, challenge: _login.Challenge, now_ms: Optional[int] = None) -> _login.Proof:
-        """Step 2 (client): answer the challenge with the key. Never sends K."""
-        now = _now() if now_ms is None else now_ms
-        return _login.login_prove(key, challenge, now)
+    def is_enrolled(self, user: str) -> bool:
+        return self.store.get("user", _uid(user)) is not None
 
-    def login(
-        self,
-        subject: str,
-        challenge: _login.Challenge,
-        proof: _login.Proof,
-        now_ms: Optional[int] = None,
-    ) -> Optional[str]:
-        """Step 3 (server): verify the proof and issue a session token.
+    def remove(self, user: str) -> None:
+        self.store.delete("user", _uid(user))
+        self.logout_everywhere(user)
 
-        Returns the token, or ``None`` if authentication failed. The challenge
-        is consumed either way, so a captured proof cannot be replayed.
-        """
-        now = _now() if now_ms is None else now_ms
-        issued = self._challenges.pop(challenge.nonce, None)
-        if issued is None:
-            return None                      # unknown or already-used challenge
-        record = self.records.get(subject)
-        if record is None:
+    def _user_key(self, user: str) -> Optional[Key]:
+        rec = self.store.get("user", _uid(user))
+        return Key.parse(box.decrypt_text(self._m, rec, aad="user|" + user)) if rec else None
+
+    # -- login -------------------------------------------------------------
+    def challenge(self, user: str, client_nonce: str) -> Dict:
+        if not isinstance(user, str) or not user or len(user) > 256 or not _is_nonce(client_nonce):
+            raise Rejected("malformed")
+        try:
+            user.encode()
+        except UnicodeEncodeError:                       # lone surrogates from JSON
+            raise Rejected("malformed") from None
+        self.store.purge()
+        key = self._user_key(user) or Key(0, self._m.mac(b"dummy|" + user.encode()))
+        id_, sn, ts = new_nonce(), new_nonce(32), now_ms()
+        self.store.put("chal", id_, json.dumps([user, client_nonce, sn, ts]), CHALLENGE_TTL_MS)
+        return {"id": id_, "nonce": sn, "time": ts,
+                "proof": tag(key, ts, sn, "login-s", f"{_uid(user)}|{id_}|{client_nonce}|{self.site}")}
+
+    def login(self, answer: Dict) -> Optional[str]:
+        """Check the client's answer. Returns a session token, or None."""
+        try:
+            id_, t, tg = answer["id"], answer["time"], answer["tag"]
+        except (KeyError, TypeError):
             return None
-        if not _login.login_verify(
-            Key.from_record(record), issued, proof, now, delta_ms=self.delta_ms
-        ):
+        if not isinstance(id_, str) or type(t) is not int:
             return None
-        return _session.issue(
-            subject, now, self.server_secret, self.store, ttl_ms=self.session_ttl_ms
-        )
+        rec = self.store.take("chal", id_)               # single use, consumed even on failure
+        if rec is None:
+            return None
+        user, cn, sn, ts = json.loads(rec)
+        key = self._user_key(user)
+        if key is None or t < ts or not -1000 <= now_ms() - t <= self.delta_ms:
+            return None
+        if not verify_tag(key, t, cn, tg, "login-c", f"{_uid(user)}|{id_}|{sn}|{self.site}"):
+            return None
+        return self._open_session(user)
 
-    # -- session ------------------------------------------------------------
+    # -- sessions ----------------------------------------------------------
+    def _open_session(self, user: str) -> str:
+        token = new_nonce(32)                            # 256-bit random; only its hash is stored
+        self.store.put("sess", _uid(token), user, self.session_ttl_ms, grp=_uid(user))
+        return token
 
-    def whoami(self, token: str, now_ms: Optional[int] = None) -> Optional[str]:
-        """Return the subject for a valid token, else ``None``."""
-        now = _now() if now_ms is None else now_ms
-        s = _session.verify(token, now, self.server_secret, self.store)
-        return s.subject if s else None
-
-    def session(self, token: str, now_ms: Optional[int] = None) -> Optional[_session.Session]:
-        """Full session details (id, subject, issued, expires) or ``None``."""
-        now = _now() if now_ms is None else now_ms
-        return _session.verify(token, now, self.server_secret, self.store)
-
-    def refresh(self, token: str, now_ms: Optional[int] = None) -> Optional[str]:
-        """Slide the expiry: returns a new token and invalidates the old one."""
-        now = _now() if now_ms is None else now_ms
-        return _session.refresh(
-            token, now, self.server_secret, self.store, ttl_ms=self.session_ttl_ms
-        )
+    def whoami(self, token: Optional[str]) -> Optional[str]:
+        return self.store.get("sess", _uid(token)) if _is_nonce(token) else None
 
     def logout(self, token: str) -> bool:
-        """End this session. True if a live session was ended."""
-        return _session.revoke(token, self.server_secret, self.store)
+        return _is_nonce(token) and self.store.delete("sess", _uid(token))
 
-    def logout_everywhere(self, subject: str) -> int:
-        """End every session for ``subject``. Returns how many were ended."""
-        return _session.revoke_all(subject, self.store)
+    def logout_everywhere(self, user: str) -> int:
+        return self.store.delete_group("sess", _uid(user))
 
-    # -- housekeeping -------------------------------------------------------
 
-    def purge(self, now_ms: Optional[int] = None) -> int:
-        """Drop expired sessions and stale challenges. Call periodically."""
-        now = _now() if now_ms is None else now_ms
-        stale = [n for n, c in self._challenges.items()
-                 if now - c.issued_at > max(self.delta_ms * 4, 30_000)]
-        for n in stale:
-            del self._challenges[n]
-        return self.store.purge_expired(now) + len(stale)
+class LoginClient:
+    def __init__(self, user: str, key: KeyLike, site: str = ""):
+        """`site` is the address this program is connected to (scheme and host, checked by HTTPS). Never take it
+        from the server's answer."""
+        self.user, self._k, self.site, self._cn = user, as_key(key), site, None
+
+    def start(self) -> Dict:
+        self._cn = new_nonce(32)
+        return {"user": self.user, "nonce": self._cn}
+
+    def answer(self, hello: Dict, *, received: Optional[float] = None) -> Dict:
+        """Verify the server first; only then produce our own proof."""
+        t0 = time.monotonic() if received is None else received
+        cn, self._cn = self._cn, None
+        if cn is None:
+            raise OsfError("call start() first")
+        try:
+            id_, ts, sn, proof = hello["id"], hello["time"], hello["nonce"], hello["proof"]
+        except (KeyError, TypeError):
+            raise ServerNotAuthentic("malformed server answer") from None
+        if not isinstance(id_, str) or type(ts) is not int or not _is_nonce(sn):
+            raise ServerNotAuthentic("malformed server answer")
+        u = _uid(self.user)
+        if not verify_tag(self._k, ts, sn, proof, "login-s", f"{u}|{id_}|{cn}|{self.site}"):
+            raise ServerNotAuthentic("server proof is wrong or made for another site")
+        t = ts + int((time.monotonic() - t0) * 1000)
+        return {"id": id_, "time": t, "tag": tag(self._k, t, cn, "login-c", f"{u}|{id_}|{sn}|{self.site}")}

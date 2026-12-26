@@ -68,7 +68,7 @@ def main() -> None:
     tag_star = osf.state_hash(K, t_star, nonce=n_star)
 
     challenge = {
-        "spec": "OSF forgery challenge v1",
+        "spec": "OSF forgery challenge",
         "package": "planet-osf",
         "rules_url": "./README.md",
         "delta_ms": DELTA_MS,

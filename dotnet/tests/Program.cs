@@ -1,0 +1,434 @@
+// OSF (Orbital State Function) for .NET 8+.
+//
+// Copyright (c) 2026 Winner Brothers Group. All rights reserved.
+// Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+// PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
+// Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
+// requires a separate commercial license. See LICENSE-COMMERCIAL.md.
+// https://github.com/winnerbrothers/osf
+
+// No arguments: known answers and behaviour tests; exit code 1 on failure.
+// With arguments it speaks the protocols of interop/: `connect|accept key me peer`, `["function", ...]`, or a file of fuzz cases.
+// `["serve"]` is a login server for interop.py.
+using System.Globalization;
+using System.Net;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using PlanetOsf;
+
+Console.OutputEncoding = new UTF8Encoding(false);
+if (args.Length == 4) return Peer(args);
+if (args.Length == 1) { Console.Write(args[0].StartsWith('[') ? Call(args[0]) : Fuzz(args[0])); return 0; }
+
+int n = 0, fail = 0;
+void Ok(bool good, string what) { Interlocked.Increment(ref n); if (!good) { Interlocked.Increment(ref fail); Console.WriteLine("FAIL " + what); } }
+/// Reason of the refusal; null when nothing was refused. Any other exception fails the whole run.
+string? Refusal(Action f) { try { f(); return null; } catch (OsfError e) { return e.Message; } }
+async Task<bool> Throws<T>(Func<Task> f) where T : Exception { try { await f(); return false; } catch (T) { return true; } }
+string DataFile(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "data", name));
+string key = Osf.NewKey(), other = Osf.NewKey();
+const string Altered = "wrong key or altered data";
+
+var parts = new (string Name, Func<Task> Run)[] { ("known answers", Kat), ("data", Data), ("login", Login), ("transactions", Tx),
+    ("link", Handshake), ("channel", Frames), ("readme", ReadmeSame) };
+await Task.WhenAll(parts.Select(p => Task.Run(async () =>
+{
+    try { await p.Run(); } catch (Exception e) { Ok(false, $"{p.Name}: {e}"); }
+})));
+Console.WriteLine($"{n} checks, {fail} failed");
+return fail == 0 ? 0 : 1;
+
+Task Kat()
+{
+    var kat = JsonDocument.Parse(DataFile("vectors.json")).RootElement;
+    string S(JsonElement v, string f) => v.GetProperty(f).GetString()!;
+    int Each(string group, Action<JsonElement, string> f)
+    {
+        var i = 0;
+        foreach (var v in kat.GetProperty(group).EnumerateArray()) f(v, $"{group} {i++}");
+        Ok(i > 0, group + " is empty");
+        return i;
+    }
+    var total = Each("tags", (v, w) =>
+    {
+        var k = Key.Parse(S(v, "key"));
+        var p = k.Planet();
+        var t = v.GetProperty("t").GetInt64();
+        Ok(k.Fingerprint() == S(v, "fingerprint"), "fingerprint " + w);
+        Ok(new[] { p.Lon, p.Lat, p.Az, p.Wh, p.Wv }.Select(x => x.ToString("x16")).SequenceEqual(v.GetProperty("planet").EnumerateArray().Select(x => x.GetString())), "planet " + w);
+        Ok(k.State(t) == S(v, "state") && Hex(k.StateKey(t)) == S(v, "stateKey"), "state " + w);
+        Ok(Osf.Tag(k, t, S(v, "nonce"), S(v, "domain"), S(v, "aad")) == S(v, "tag"), "tag " + w);
+        Ok(Osf.VerifyTag(k, t, S(v, "nonce"), S(v, "tag"), S(v, "domain"), S(v, "aad")), "verify " + w);
+    });
+    total += Each("boxes", (v, w) =>
+    {
+        var plain = Osf.Decrypt(S(v, "key"), S(v, "box"), S(v, "aad"));
+        Ok(Hex(SHA256.HashData(plain)) == S(v, "plainSha256") && (v.GetProperty("plainHex").GetString() ?? Hex(plain)) == Hex(plain), w);
+    });
+    total += Each("signed", (v, w) => Ok(Osf.Verify(S(v, "key"), S(v, "data"), S(v, "token"), S(v, "purpose")), w));
+    total += Each("tokens", (v, w) =>
+    {
+        var t = PlanetToken.Parse(S(v, "token"));
+        Ok(t.Info() == S(v, "token") && t.Predict(v.GetProperty("t").GetInt64()) == S(v, "predict"), w);
+    });
+    total += Each("frames", (v, w) => Ok(Hex(Channel.Frame(UnHex(S(v, "dirKey")), PlanetToken.Parse(S(v, "token")), v.GetProperty("type").GetByte(),
+        v.GetProperty("seq").GetInt64(), v.GetProperty("t").GetInt64(), UnHex(S(v, "dataHex")))) == S(v, "frame"), w));
+    total += Each("tx", (v, w) => Ok(Osf.CanonicalTx(v.GetProperty("tx")) == S(v, "canonical"), w));
+    Ok(kat.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.Array).Sum(p => p.Value.GetArrayLength()) == total, "a group of vectors was not tested");
+    Console.WriteLine($"known answers: {total} vectors");
+    return Task.CompletedTask;
+}
+
+Task Data()
+{
+    foreach (var m in new[] { "", "비밀 🌍", "\ufeffx", new string('z', 70_000) }) Ok(Osf.DecryptText(key, Osf.Encrypt(key, m, "a"), "a") == m, "text round trip");
+    var raw = RandomNumberGenerator.GetBytes(100_000);
+    Ok(Osf.Decrypt(key, Osf.Encrypt(key, raw)).AsSpan().SequenceEqual(raw), "bytes round trip");
+    var box = Osf.Encrypt(key, "secret", "row 1");
+    Ok(Refusal(() => Osf.Decrypt(other, box, "row 1")) == Altered, "wrong key");
+    Ok(Refusal(() => Osf.Decrypt(key, box, "row 2")) == Altered && Refusal(() => Osf.Decrypt(key, box)) == Altered, "wrong aad");
+    for (var i = 0; i < box.Length; i++) foreach (var c in "0A.")
+        if (box[i] != c) Ok(Refusal(() => Osf.Decrypt(key, box[..i] + c + box[(i + 1)..], "row 1")) is Altered or "malformed", $"altered char {i}");
+    foreach (var bad in new[] { null, "", "osfe", "osfe...", box + "=", box + "\n", " " + box, box + ".x", "osfe.1.AAAAAAAAAAAAAAAAAAAAAA.AAAA" })
+        Ok(Refusal(() => Osf.Decrypt(key, bad, "row 1")) == "malformed", "malformed box");
+
+    var tok = Osf.Sign(key, "x");
+    Ok(Osf.Verify(key, "x", tok) && Osf.Verify(key, "x"u8, tok), "sign");
+    Ok(!Osf.Verify(key, "y", tok) && !Osf.Verify(other, "x", tok) && !Osf.Verify(key, "x", tok, "tx"), "sign: other data, key, purpose");
+    for (var i = 0; i < tok.Length; i++) foreach (var c in "0A.")
+        if (tok[i] != c) Ok(!Osf.Verify(key, "x", tok[..i] + c + tok[(i + 1)..]), $"altered token {i}");
+    foreach (var bad in new[] { null, "", "osfs...", tok + "\n", tok + ".", tok.ToUpperInvariant() }) Ok(!Osf.Verify(key, "x", bad), "malformed token");
+    tok = Osf.Sign(key, "x", now: 1_000_000);
+    foreach (var (now, good) in new[] { (999_000L, true), (998_999, false), (1_005_000, true), (1_005_001, false) })
+        Ok(Osf.Verify(key, "x", tok, maxAgeMs: 5000, now: now) == good, $"age at {now}");
+    Ok(!Osf.Verify(key, "x", tok, maxAgeMs: 5000), "expired");
+    Ok(!Osf.VerifyTag(key, -1, "n", "x") && !Osf.VerifyTag(key, 1L << 53, "n", "x") && !Osf.VerifyTag(key, 1, "a|b", "x") && !Osf.VerifyTag(key, 1, "n", null), "bad tag input");
+    foreach (var f in new Action[] { () => Osf.Tag(key, 1, "n", "A"), () => Osf.Tag(key, 1, "n", ""), () => Osf.Tag(key, 1, "n\n"), () => Osf.Tag(key, -1, "n"), () => Osf.Sign(key, "x", "a|b") })
+        try { f(); Ok(false, "bad argument accepted"); } catch (ArgumentException) { Ok(true, ""); }
+
+    var locked = Osf.LockKey(key, "비번");
+    Ok(Osf.UnlockKey(locked, "비번") == key, "password");
+    Ok(Refusal(() => Osf.UnlockKey(locked, "비밀")) == "wrong password or altered data", "wrong password");
+    Ok(Refusal(() => Osf.UnlockKey(locked.Replace("600000", "1"), "비번")) == "malformed" && Refusal(() => Osf.UnlockKey(null, "")) == "malformed", "malformed lock");
+
+    // The secret must not appear in any text the library produces about a key.
+    var seed = key[16..];
+    Ok(!Key.Parse(key).ToString().Contains(seed) && !JsonSerializer.Serialize(Key.Parse(key)).Contains(seed), "key text hidden");
+    foreach (var bad in new[] { null, "", key[..^1], key + "A", key + "\n", key[5..], "osfk_" + new string('_', 54) })
+        try { Osf.Encrypt(bad!, "x"); Ok(false, "bad key accepted"); }
+        catch (InvalidKey e) { Ok(!e.ToString().Contains(seed[..20]), "bad key"); }
+    return Task.CompletedTask;
+}
+
+async Task Login()
+{
+    var store = new MemoryStore();
+    string master = Osf.NewKey();
+    var srv = new LoginServer(master, store);
+    var uk = await srv.EnrollAsync("이순신");
+    var cl = new LoginClient("이순신", uk);
+    async Task<LoginAnswer> Fresh(LoginServer s) => cl.Answer(await s.ChallengeAsync(cl.Start()));
+
+    var a = await Fresh(srv);
+    var both = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(() => srv.LoginAsync(a))));
+    var session = both.SingleOrDefault(x => x != null);
+    Ok(session != null && await srv.WhoamiAsync(session) == "이순신", "one of twenty equal answers logs in");
+    Ok(await srv.LoginAsync(a) == null, "replayed answer");
+    Ok(await Throws<AlreadyEnrolled>(() => srv.EnrollAsync("이순신")), "takeover");
+    Ok(await srv.IsEnrolledAsync("이순신") && !await srv.IsEnrolledAsync("김좌진"), "enrolled");
+
+    foreach (var change in new Func<LoginAnswer, LoginAnswer?>[] { _ => null, x => x with { Id = null! }, x => x with { Id = "q" }, x => x with { Tag = null! },
+        x => x with { Tag = new string('0', 64) }, x => x with { Time = x.Time + 1 }, x => x with { Time = x.Time - 1 }, x => x with { Time = long.MinValue }, x => x with { Time = long.MaxValue } })
+        Ok(await srv.LoginAsync(change(await Fresh(srv))) == null, "altered answer");
+    a = await Fresh(srv);
+    Ok(await srv.LoginAsync(a with { Tag = "x" }) == null && await srv.LoginAsync(a) == null, "a failed try uses up the challenge");
+    Ok(await new LoginServer(master, store, deltaMs: 5000).LoginAsync(await Fresh(srv)) != null, "store shared by two servers");
+    var strict = new LoginServer(master, store, deltaMs: 20);
+    a = await Fresh(strict);
+    await Task.Delay(100);
+    Ok(await strict.LoginAsync(a) == null, "late answer");
+    var brief = new LoginServer(master, store, sessionTtlMs: 200);
+    var s2 = await brief.LoginAsync(await Fresh(brief));
+    Ok(s2 != null, "short session");
+    await Task.Delay(300);
+    Ok(await brief.WhoamiAsync(s2) == null, "session ended");
+
+    var fake = new LoginServer(Osf.NewKey());
+    Ok(await Throws<ServerNotAuthentic>(() => Fresh(fake)), "server without the user's key");
+    var h = await srv.ChallengeAsync(cl.Start());
+    cl.Start();
+    Ok(await Throws<ServerNotAuthentic>(() => Task.FromResult(cl.Answer(h))), "old challenge");
+    Ok(await Throws<OsfError>(() => Task.FromResult(cl.Answer(h))), "answer without start");
+    foreach (var bad in new[] { null, h with { Id = null! }, h with { Nonce = "x" }, h with { Time = -1 }, h with { Proof = null! } })
+    { cl.Start(); Ok(await Throws<ServerNotAuthentic>(() => Task.FromResult(cl.Answer(bad))), "malformed challenge"); }
+    var nonce = new string('a', 64);
+    foreach (var (u, cn) in new[] { (null, nonce), ("", nonce), (new string('x', 257), nonce), ("이순신", "x"), ("이순신", null), ("이순신", nonce.ToUpperInvariant()) })
+        Ok(await Throws<Rejected>(() => srv.ChallengeAsync(u, cn)), "malformed hello");
+    Ok((await srv.ChallengeAsync("김좌진", nonce)).Proof.Length == 64, "unknown user looks the same");
+    Ok(await srv.LoginAsync(new LoginClient("이순신", other).Start() is var o ? new LoginAnswer((await srv.ChallengeAsync(o)).Id, 0, "x") : null) == null, "wrong user key");
+    Ok(await Throws<Rejected>(() => new LoginServer(other, store).ChallengeAsync("이순신", nonce)), "wrong master key");
+
+    // a site that forwards every message between the user and the real server
+    var home = new LoginServer(master, store, site: "https://bank.example");
+    async Task<string?> Via(string at) { var c = new LoginClient("이순신", uk, at); return await home.LoginAsync(c.Answer(await home.ChallengeAsync(c.Start()))); }
+    Ok(await Via("https://bank.example") != null, "login bound to its site");
+    foreach (var at in new[] { "https://bank.example.evil.example", "http://bank.example", "" }) Ok(await Throws<ServerNotAuthentic>(() => Via(at)), "relayed login");
+
+    // over HTTP, with JSON on the wire
+    srv = new LoginServer(master, store, site: "http://osf.test");
+    using var http = new HttpClient(new Wire(async (path, json) => path == "/challenge"
+        ? JsonSerializer.Serialize(await srv.ChallengeAsync(JsonSerializer.Deserialize<LoginHello>(json)))
+        : await srv.LoginAsync(JsonSerializer.Deserialize<LoginAnswer>(json)) is { } t ? JsonSerializer.Serialize(new { session = t }) : null));
+    var r = await cl.LoginAsync(http, "http://osf.test/challenge", "http://osf.test/login");
+    Ok(await srv.WhoamiAsync(r.GetProperty("session").GetString()) == "이순신", "login over HTTP");
+    Ok(await Throws<ServerNotAuthentic>(() => new LoginClient("이순신", other).LoginAsync(http, "http://osf.test/challenge", "http://osf.test/login")), "HTTP with a wrong key");
+    Ok(await Throws<Rejected>(() => cl.LoginAsync(http, "http://osf.test/challenge", "http://osf.test/refuse")), "HTTP refusal");
+    Ok(await Throws<ServerNotAuthentic>(() => cl.LoginAsync(http, "http://evil.test/challenge", "http://evil.test/login")), "relay over HTTP");
+    Ok(await srv.WhoamiAsync((await cl.LoginAsync(http, "HTTP://OSF.test:80/challenge", "http://osf.test/login")).GetProperty("session").GetString()) == "이순신", "origin is normalized");
+
+    srv = new LoginServer(master, store);
+    Ok(await srv.LogoutAsync(session) && await srv.WhoamiAsync(session) == null && !await srv.LogoutAsync(session) && !await srv.LogoutAsync("x"), "logout");
+    Ok(await srv.LogoutEverywhereAsync("이순신") >= 2 && await srv.LogoutEverywhereAsync("이순신") == 0, "logout everywhere");
+    a = await Fresh(srv);
+    await srv.RemoveAsync("이순신");
+    Ok(await srv.LoginAsync(a) == null && !await srv.IsEnrolledAsync("이순신"), "removed user");
+    Ok(await store.AddAsync("k", "1", "v", 500) && !await store.AddAsync("k", "1", "v"), "add once");
+    await Task.Delay(700);
+    Ok(await store.GetAsync("k", "1") == null && await store.AddAsync("k", "1", "w") && await store.TakeAsync("k", "1") == "w" && await store.TakeAsync("k", "1") == null, "expiry and take");
+}
+
+async Task Tx()
+{
+    var v = new TxVerifier();
+    var s = Osf.SignTx(key, new { to = "김좌진", amount = 5 });
+    var same = new Dictionary<string, object?> { ["amount"] = 5L, ["to"] = "김좌진" };
+    Ok(!await v.AcceptAsync(key, new { to = "김좌진", amount = 6 }, s) && !await v.AcceptAsync(other, same, s) && !await v.AcceptAsync(key, same, null), "altered transaction");
+    var all = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(() => v.AcceptAsync(key, same, s))));
+    Ok(all.Count(x => x) == 1 && !await v.AcceptAsync(key, JsonNode.Parse("""{"to":"김좌진","amount":5}"""), s), "transaction counts once");
+    Ok(!await v.AcceptAsync(key, same, Osf.Sign(key, Osf.CanonicalTx(same), "tx", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 61_000)), "old transaction");
+    Ok(!await v.AcceptAsync(key, same, Osf.Sign(key, Osf.CanonicalTx(same))), "other purpose");
+    var text = "\u0001\u001f\b\f\n\r\t\"\\/<>&+'\u007f\u2028🌍é";
+    Ok(Osf.CanonicalTx(text) == "\"\\u0001\\u001f\\b\\f\\n\\r\\t\\\"\\\\/<>&+'\u007f\u2028🌍é\"", "escapes");
+    Ok(Osf.CanonicalTx(new Dictionary<string, int> { ["😀"] = 1, ["\uffee"] = 2, ["b"] = 3, ["B"] = 4 }) == "{\"B\":4,\"b\":3,\"\uffee\":2,\"😀\":1}", "code point order");
+    Ok(Osf.CanonicalTx(new object?[] { null, true, false, -9007199254740991, Array.Empty<int>(), new { } }) == "[null,true,false,-9007199254740991,[],{}]", "values");
+    var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+    culture.NumberFormat.NegativeSign = "\u2212";
+    CultureInfo.CurrentCulture = culture;
+    Ok(Osf.CanonicalTx(new { a = -5 }) == "{\"a\":-5}", "independent of the system language");
+    foreach (var bad in new object[] { 0.5, 1e300, 9007199254740992, new { a = 1.5m }, JsonDocument.Parse("""{"a":1,"a":2}""").RootElement, JsonDocument.Parse("""["\ud800"]""").RootElement })
+        try { Osf.CanonicalTx(bad); Ok(false, "accepted " + bad); } catch (ArgumentException) { Ok(true, ""); }
+}
+
+(Link B, Link A) Pair(long deltaMs = 60_000, long activeMs = 3600_000) =>
+    (Link.Connect(key, "이순신-1", "기지", deltaMs, activeMs), Link.Accept(key, "기지", "이순신-1", deltaMs, activeMs));
+/// Runs the handshake; `edit` may replace message 1 to 6.
+(Channel B, Channel A) Run((Link B, Link A) p, Func<int, byte[], byte[]>? edit = null)
+{
+    var m = p.B.Hello();
+    for (var i = 1; m != null; i++) m = (i % 2 == 1 ? p.A : p.B).Step(edit?.Invoke(i, m) ?? m);
+    return (p.B.Channel!, p.A.Channel!);
+}
+
+Task Handshake()
+{
+    for (var i = 0; i < 20; i++)
+    {
+        var p = Pair();
+        var (b, a) = Run(p);
+        Ok(b.Session == a.Session && a.OpenText(b.Seal("명령")) == "명령" && b.OpenText(a.Seal("ok")) == "ok" && p.B.RttMs >= 0, "handshake");
+        Ok(Math.Abs(a.Time() - b.Time()) < 500, "same link time");
+    }
+    for (var i = 1; i <= 6; i++)
+    {
+        foreach (var where in new[] { 0.0, 0.3, 0.5, 0.9, 1 })                    // one changed bit anywhere
+            Ok(Refusal(() => Run(Pair(), (j, m) => { if (j == i) m[(int)((m.Length - 1) * where)] ^= 1; return m; })) != null, $"altered message {i}");
+        foreach (var junk in new[] { "", "null", "5", "[]", "{}", "{\"m\":5,\"tag\":[],\"box\":{}}", "{\"m\":\"1|\",\"tag\":\"\",\"box\":\"\"}", "\ufeff", "zz", "00" })
+            Ok(Refusal(() => Run(Pair(), (j, m) => j == i ? Encoding.UTF8.GetBytes(junk) : m)) is "malformed" or "handshake failed", $"junk as message {i}");
+        Ok(Refusal(() => Run(Pair(), (j, m) => j == i ? [0xff, 0xfe] : m)) != null, "not UTF-8");
+        // a message of another handshake with the same key
+        var old = new List<byte[]>();
+        Run(Pair(), (_, m) => { old.Add(m); return m; });
+        if (i > 1) Ok(Refusal(() => Run(Pair(), (j, m) => j == i ? old[j - 1] : m)) != null, $"message {i} of an old handshake");
+        else Ok(Refusal(() => Run(Pair(), (j, m) => j != 2 ? old[j - 1] : m)) != null, "replayed request leads nowhere");
+        // the previous message again, instead of the next one (repeated or out of order)
+        if (i > 1) { byte[]? prev = null; Ok(Refusal(() => Run(Pair(), (j, m) => { var r = j == i ? prev! : m; prev = m; return r; })) != null, $"message {i - 1} in place of {i}"); }
+    }
+    var q = Pair();
+    var hello = q.B.Hello();
+    q.A.Step(hello);
+    Ok(Refusal(() => q.A.Step(hello)) != null && Refusal(() => q.A.Step(hello)) == "handshake already failed" && q.A.Channel == null, "repeated request ends the handshake");
+    Ok(Refusal(() => q.B.Hello()) != null, "second hello");
+    q = Pair(); Run(q);
+    Ok(Refusal(() => q.B.Step(hello)) == "unexpected message" && q.B.Channel!.Seal("x").Length > 0, "message after the end");
+    q = Pair();
+    var m2 = q.A.Step(q.B.Hello())!;
+    var start = typeof(Link).GetField("_start", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    start.SetValue(q.B, (double)start.GetValue(q.B)! - 30_001);
+    Ok(Refusal(() => q.B.Step(m2)) == "handshake took too long", "a lost message ends the handshake after 30 s");
+    Ok(Refusal(() => Link.Accept(other, "b", "a").Step(Link.Connect(key, "a", "b").Hello())) == "request not authentic", "wrong key");
+    Ok(Refusal(() => Link.Accept(key, "b", "c").Step(Link.Connect(key, "a", "b").Hello())) == "wrong suite or identity", "wrong peer");
+    Ok(Refusal(() => Link.Accept(key, "a", "b").Step(Link.Connect(key, "a", "b").Hello())) == "wrong suite or identity", "reflected request");
+    Ok(Refusal(() => Run((Link.Connect(key, "a", "b", maxRttMs: 0), Link.Accept(key, "b", "a")))) == "round trip too long (possible relay)", "round trip limit");
+    byte[] Request(string suite, string pk)
+    {
+        string cn = new('a', 64), m = $"1|{suite}|b|a|{cn}|5|{pk}";
+        return JsonSerializer.SerializeToUtf8Bytes(new { m, tag = Osf.Tag(key, 5, cn, "link1", Hex(SHA256.HashData(Encoding.UTF8.GetBytes(m)))) });
+    }
+    Ok(Link.Accept(key, "b", "a").Step(Request("X25519", "09" + new string('0', 62))) != null, "request made by hand");
+    Ok(Refusal(() => Link.Accept(key, "b", "a").Step(Request("X25519", new string('0', 64)))) == "malformed", "low-order point");
+    Ok(Refusal(() => Link.Accept(key, "b", "a").Step(Request("X25519MLKEM768", "09" + new string('0', 62)))) == "wrong suite or identity", "other suite");
+    foreach (var (me, peer) in new[] { ("a", "a"), ("", "b"), ("a|", "b"), ("a", "b\n"), (new string('x', 129), "b") })
+        try { Link.Connect(key, me, peer); Ok(false, "bad id accepted"); } catch (ArgumentException) { Ok(true, ""); }
+    return Task.CompletedTask;
+}
+
+async Task Frames()
+{
+    var (b, a) = Run(Pair());
+    var frames = Enumerable.Range(0, 3000).Select(i => a.Seal("m" + i, (byte)i)).ToArray();
+    var good = true;
+    for (var i = 0; i < 3000; i++) if (i % 5 != 0) { var (type, data) = b.OpenTyped(frames[i]); good &= type == (byte)i && Encoding.UTF8.GetString(data) == "m" + i; }
+    Ok(good, "every fifth frame lost");
+    Ok(Refusal(() => b.Open(frames[2999])) == "replay" && Refusal(() => b.Open(frames[2001])) == "replay", "replay");
+    Ok(b.OpenText(frames[2000]) == "m2000" && Refusal(() => b.Open(frames[2000])) == "replay", "late frame inside the window, once");
+    Ok(Refusal(() => b.Open(frames[1975])) == "replay" && b.OpenText(frames[1980]) == "m1980", "edge of the window");      // 2999 - 1024 = 1975
+    Ok(Refusal(() => a.Open(a.Seal("x"))) == "forged", "reflection");
+    Ok(Refusal(() => Run(Pair()).B.Open(a.Seal("x"))) == "forged", "frame of another channel");
+
+    (b, a) = Run(Pair());
+    var mixed = Enumerable.Range(0, 1000).Select(i => (i, f: a.Seal("m" + i))).OrderBy(_ => Random.Shared.Next()).ToArray();
+    Ok(mixed.All(x => b.OpenText(x.f) == "m" + x.i), "random order");
+    Ok(mixed.All(x => Refusal(() => b.Open(x.f)) == "replay"), "all replayed");
+    var one = a.Seal("once");
+    for (var i = 0; i < one.Length; i++)
+    {
+        var bad = (byte[])one.Clone();
+        bad[i] ^= 1;
+        Ok(Refusal(() => b.Open(bad)) is "malformed" or "stale" or "replay" or "forged", $"altered byte {i}");
+    }
+    for (var i = 0; i < one.Length; i++) Ok(Refusal(() => b.Open(one.AsSpan(0, i))) is "malformed" or "forged", "cut frame");
+    var opened = 0;
+    Parallel.For(0, 50, _ => { if (Refusal(() => b.Open(one)) == null) Interlocked.Increment(ref opened); });
+    Ok(opened == 1, "one of fifty concurrent copies opens");
+    var sent = new System.Collections.Concurrent.ConcurrentBag<byte[]>();
+    Parallel.For(0, 200, _ => sent.Add(a.Seal("p")));
+    Ok(sent.All(f => b.OpenText(f) == "p"), "concurrent senders");
+    Ok(b.Open(a.Seal([])).Length == 0, "empty message");
+    a.Close();
+    Ok(Refusal(() => a.Seal("x")) == "channel expired: make a new link" && Refusal(() => a.Open(b.Seal("x"))) == "expired", "closed");
+
+    (b, a) = Run(Pair(deltaMs: 100));
+    one = a.Seal("x");
+    await Task.Delay(400);
+    Ok(Refusal(() => b.Open(one)) == "stale", "stale");
+    (b, a) = Run(Pair(activeMs: 1000));
+    one = a.Seal("x");
+    await Task.Delay(1300);
+    Ok(Refusal(() => b.Open(one)) == "expired" && Refusal(() => a.Seal("x")) != null, "expired");
+}
+
+async Task ReadmeSame()
+{
+    static IEnumerable<string> Lines(string s) => s.Split('\n').Select(x => x.Trim()).Where(x => x != "" && x != "using PlanetOsf;");
+    var blocks = DataFile("README.md").Split("```csharp\n").Skip(1).Select(x => x.Split("```")[0]);
+    Ok(Lines(string.Concat(blocks)).SequenceEqual(Lines(DataFile("Readme.cs").Split("// README\n")[1].Split("// end\n")[0])), "README.md and Readme.cs differ");
+    var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, ["[\"readme\"]"]) { RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 })!;
+    var output = await p.StandardOutput.ReadToEndAsync();
+    Ok(output.Trim().ReplaceLineEndings("|") == Readme.Output, "README.md printed " + output);
+}
+
+static string Hex(byte[] b) => Convert.ToHexString(b).ToLowerInvariant();
+static byte[] UnHex(string s) => Convert.FromHexString(s);
+
+// --- the protocols of interop/ ---
+
+static int Peer(string[] a)
+{
+    void Out(byte[] b) { Console.Out.Write(Hex(b) + "\n"); Console.Out.Flush(); }
+    byte[] In() => UnHex(Console.ReadLine()!.Trim());
+    var l = a[0] == "connect" ? Link.Connect(a[1], a[2], a[3]) : Link.Accept(a[1], a[2], a[3]);
+    if (a[0] == "connect") Out(l.Hello());
+    while (l.Channel == null) if (l.Step(In()) is { } m) Out(m);
+    for (var i = 0; i < 5; i++) { Out(l.Channel.Seal($"{a[2]}:{i}")); if (l.Channel.OpenText(In()) != $"{a[3]}:{i}") return 1; }
+    Console.Error.Write("ok " + l.Channel.Session + "\n");
+    return 0;
+}
+
+static string Call(string json)
+{
+    var a = JsonSerializer.Deserialize<JsonElement[]>(json)!;
+    string S(int i) => a[i].GetString()!;
+    if (S(0) == "readme") { Readme.Run().GetAwaiter().GetResult(); return ""; }
+    if (S(0) == "serve") { Serve().GetAwaiter().GetResult(); return ""; }
+    object r = S(0) switch
+    {
+        "encrypt" => Osf.Encrypt(S(1), S(2), a.Length > 3 ? S(3) : ""),
+        "decrypt" => Osf.DecryptText(S(1), S(2), a.Length > 3 ? S(3) : ""),
+        "sign" => Osf.Sign(S(1), S(2)),
+        "verify" => Osf.Verify(S(1), S(2), S(3)),
+        "lock" => Osf.LockKey(S(1), S(2)),
+        "unlock" => Osf.UnlockKey(S(1), S(2)),
+        "canonical" => Osf.CanonicalTx(a[1]),
+        "answer" => Answer(S(1), S(2), S(3), a[4].Deserialize<LoginChallenge>()!),
+        _ => throw new ArgumentException("unknown function"),
+    };
+    return JsonSerializer.Serialize(r, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+}
+static LoginAnswer Answer(string user, string key, string nonce, LoginChallenge h)
+{
+    var c = new LoginClient(user, key, "https://example.com");                                             // fixed client nonce (test only)
+    typeof(LoginClient).GetField("_cn", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(c, nonce);
+    return c.Answer(h);
+}
+
+/// A login server on stdin/stdout: one JSON array per line in, one JSON value per line out.
+static async Task Serve()
+{
+    var srv = new LoginServer(Osf.NewKey(), site: "https://example.com");
+    while (Console.ReadLine() is { } line)
+    {
+        var a = JsonSerializer.Deserialize<JsonElement[]>(line)!;
+        object? r = a[0].GetString() switch
+        {
+            "enroll" => await srv.EnrollAsync(a[1].GetString()!, a[2].GetString()),
+            "challenge" => await srv.ChallengeAsync(a[1].Deserialize<LoginHello>()),
+            "login" => await srv.LoginAsync(a[1].Deserialize<LoginAnswer>()),
+            "whoami" => await srv.WhoamiAsync(a[1].GetString()),
+            _ => throw new ArgumentException("unknown request"),
+        };
+        Console.Out.Write(JsonSerializer.Serialize(r) + "\n");
+        Console.Out.Flush();
+    }
+}
+
+static string Fuzz(string path)
+{
+    var d = JsonDocument.Parse(File.ReadAllText(path)).RootElement;
+    var key = d.GetProperty("key").GetString()!;
+    return string.Concat(d.GetProperty("cases").EnumerateArray().Select(c =>
+    {
+        string f = c[0].GetString()!, s = c[1].GetString()!;
+        try
+        {
+            if (f == "verify") return Osf.Verify(key, "x", s) ? '1' : '0';
+            if (f == "decrypt") Osf.Decrypt(key, s); else if (f == "key") Key.Parse(s); else PlanetToken.Parse(s);
+            return '1';
+        }
+        catch (OsfError) { return '0'; }
+    }));
+}
+
+/// <summary>A web server without a network: path and JSON in, JSON out, null means 401.</summary>
+internal sealed class Wire(Func<string, string, Task<string?>> serve) : HttpMessageHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage q, CancellationToken cancel)
+    {
+        var path = q.RequestUri!.AbsolutePath;
+        var r = path == "/refuse" ? null : await serve(path, await q.Content!.ReadAsStringAsync(cancel));
+        return r == null ? new HttpResponseMessage(HttpStatusCode.Unauthorized) : new HttpResponseMessage { Content = new StringContent(r, Encoding.UTF8, "application/json") };
+    }
+}

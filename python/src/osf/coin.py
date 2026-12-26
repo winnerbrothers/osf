@@ -6,76 +6,45 @@
 # requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 # https://github.com/winnerbrothers/osf
 
-"""
-OSF coin / transaction signing.
+"""Transaction authentication with replay protection.
 
-A transaction is signed by binding its canonical form into the OSF state:
-
-    sig = H( s_K(t) || H(canonical(tx)) )
-
-Verification recomputes the same tag from K and checks freshness within Δ.
-This is pure OSF (SHA-256 only) — no separate signing key.
-
-Trust model: SYMMETRIC. The verifier (a coin issuer / clearing node) holds
-the signer's registration record. v1 does NOT provide public verifiability;
-a permissionless ledger where any node verifies without the secret would
-require an added commitment/zero-knowledge layer (roadmap). Represented
-honestly so no over-claim is made.
+Symmetric: the issuer that verifies also holds the user's key. This is not a public blockchain signature
+and gives no proof towards third parties.
 """
 from __future__ import annotations
 
+import hashlib
 import json
-from dataclasses import dataclass
-from typing import Dict
+from typing import Any, Dict, Optional
 
-from .key import Key
-from ._crypto import sha256_hex, random_nonce
+from .core import MAX_T, KeyLike, sign, verify
+from .store import Store
 
 
-def canonical_tx(tx: Dict) -> str:
-    """Deterministic transaction encoding (sorted keys, no spaces)."""
+def canonical_tx(tx: Dict[str, Any]) -> str:
+    """Sorted keys, no spaces. Amounts must be integers or strings: floats differ between languages."""
+    def check(v):
+        if isinstance(v, float):
+            raise ValueError("use integers (smallest unit) or strings for amounts, not floats")
+        if isinstance(v, int) and abs(v) > MAX_T:
+            raise ValueError("integer too large for JSON in other languages: use a string")
+        for x in v.values() if isinstance(v, dict) else v if isinstance(v, list) else ():
+            check(x)
+    check(tx)
     return json.dumps(tx, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-@dataclass(frozen=True)
-class TxSignature:
-    ts: int
-    nonce: str
-    tx_hash: str
-    sig: str
-
-    def to_dict(self) -> Dict:
-        return {"ts": self.ts, "nonce": self.nonce, "tx_hash": self.tx_hash, "sig": self.sig}
+def sign_tx(key: KeyLike, tx: Dict[str, Any], *, now: Optional[int] = None) -> str:
+    return sign(key, canonical_tx(tx), "tx", now=now)
 
 
-def sign_tx(key: Key, tx: Dict, now_ms: int) -> TxSignature:
-    """Sign a transaction with an OSF key at time ``now_ms``."""
-    tx_hash = sha256_hex(canonical_tx(tx))
-    # bind tx_hash as the nonce input to the state hash, plus a fresh salt
-    salt = random_nonce(16)
-    bound_nonce = sha256_hex(f"{tx_hash}|{salt}")
-    sig = key.state_hash(now_ms, nonce=bound_nonce)
-    return TxSignature(ts=now_ms, nonce=salt, tx_hash=tx_hash, sig=sig)
+class TxVerifier:
+    """Accepts each signed transaction once, within `max_age_ms`."""
 
+    def __init__(self, store: Optional[Store] = None, max_age_ms: int = 60_000):
+        self.store, self.max_age_ms = store or Store(), max_age_ms
 
-def verify_tx(
-    registered: Key,
-    tx: Dict,
-    signature: TxSignature,
-    now_ms: int,
-    delta_ms: float = 500.0,
-) -> bool:
-    """Verify a transaction signature (issuer holds the registration record)."""
-    tx_hash = sha256_hex(canonical_tx(tx))
-    if tx_hash != signature.tx_hash:
-        return False  # transaction body was altered
-    if abs(now_ms - signature.ts) > delta_ms:
-        return False  # stale / out of window
-    bound_nonce = sha256_hex(f"{tx_hash}|{signature.nonce}")
-    expected = registered.state_hash(signature.ts, nonce=bound_nonce)
-    if len(expected) != len(signature.sig):
-        return False
-    diff = 0
-    for a, b in zip(expected, signature.sig):
-        diff |= ord(a) ^ ord(b)
-    return diff == 0
+    def accept(self, key: KeyLike, tx: Dict[str, Any], token: str) -> bool:
+        if not verify(key, canonical_tx(tx), token, "tx", self.max_age_ms):
+            return False
+        return self.store.add("tx", hashlib.sha256(token.encode()).hexdigest(), "1", self.max_age_ms * 2 + 2000)

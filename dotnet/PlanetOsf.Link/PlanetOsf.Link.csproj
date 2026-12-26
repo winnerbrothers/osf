@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>PlanetOsf.Link</PackageId>
+    <RootNamespace>PlanetOsf</RootNamespace>
+    <Description>OSF device link: an encrypted channel between two devices that share one key (suite X25519). .NET 8 has no X25519, so this package takes it from BouncyCastle.Cryptography; everything else is in PlanetOsf.</Description>
+    <PackageTags>encryption;x25519;device;channel</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../PlanetOsf/Bits.cs" />
+    <ProjectReference Include="../PlanetOsf/PlanetOsf.csproj" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <None Include="../../LICENSE;../../LICENSE-COMMERCIAL.md;../../PATENTS.md;../README.md" Pack="true" PackagePath="" Visible="false" />
+  </ItemGroup>
+</Project>

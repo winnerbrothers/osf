@@ -1,0 +1,562 @@
+/*
+ * OSF (Orbital State Function) for Java 17+. No dependencies.
+ *
+ * Copyright (c) 2026 Winner Brothers Group. All rights reserved.
+ * Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+ * PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
+ * Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
+ * requires a separate commercial license. See LICENSE-COMMERCIAL.md.
+ * https://github.com/winnerbrothers/osf
+ */
+package org.winnerbrothers.osf;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.TreeMap;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
+
+/** Known answers from kat/vectors.json plus behaviour tests. Run from any directory with the path of vectors.json. */
+public class OsfTest {
+    private static final AtomicInteger CHECKS = new AtomicInteger(), FAILED = new AtomicInteger();
+
+    interface Act { void run() throws Exception; }
+
+    static void ok(boolean good, String what) {
+        CHECKS.incrementAndGet();
+        if (!good) {
+            FAILED.incrementAndGet();
+            System.out.println("FAIL " + what);
+        }
+    }
+
+    /** Checks the exact type, and the message if one is given. */
+    static void refused(Class<? extends Exception> type, String message, Act f, String what) {
+        try {
+            f.run();
+            ok(false, what + ": accepted");
+        } catch (Exception e) {
+            ok(e.getClass() == type && (message == null || message.equals(e.getMessage())), what + ": " + e);
+        }
+    }
+
+    static void rejected(String reason, Act f, String what) { refused(OsfException.Rejected.class, reason, f, what); }
+
+    static String repeat(String s, int n) { return String.join("", Collections.nCopies(n, s)); }
+
+    // -- known answers ---------------------------------------------------------------------------------------------
+
+    @SuppressWarnings("unchecked")
+    static List<Map<String, Object>> list(Object kat, String name) { return (List<Map<String, Object>>) ((Map<String, Object>) kat).get(name); }
+    static String s(Map<String, Object> v, String name) { return (String) v.get(name); }
+    static long n(Map<String, Object> v, String name) { return (Long) v.get(name); }
+
+    static void knownAnswers(Path file) throws IOException {
+        Object kat = Json.parse(Files.readString(file));
+        int vectors = 0;
+        for (Map<String, Object> v : list(kat, "tags")) {
+            Key k = Key.parse(s(v, "key"));
+            Key.Planet p = k.planet("");
+            long t = n(v, "t");
+            List<String> got = new ArrayList<>();
+            for (long x : new long[] {p.lon(), p.lat(), p.az(), p.wh(), p.wv()}) got.add(Crypto.hex(x));
+            ok(k.fingerprint().equals(v.get("fingerprint")) && got.equals(v.get("planet")), "planet " + vectors);
+            ok(k.state(t).equals(v.get("state")) && Crypto.hex(k.stateKey(t)).equals(v.get("stateKey")), "state " + vectors);
+            ok(Osf.tag(s(v, "key"), t, s(v, "nonce"), s(v, "domain"), s(v, "aad")).equals(v.get("tag")), "tag " + vectors);
+            ok(Osf.verifyTag(s(v, "key"), t, s(v, "nonce"), s(v, "tag"), s(v, "domain"), s(v, "aad")), "verifyTag " + vectors++);
+        }
+        for (Map<String, Object> v : list(kat, "boxes")) {
+            byte[] plain = Osf.decrypt(s(v, "key"), s(v, "box"), s(v, "aad"));
+            ok(Crypto.hex(Crypto.sha256(plain)).equals(v.get("plainSha256")), "box " + vectors);
+            ok(v.get("plainHex") == null || Crypto.hex(plain).equals(v.get("plainHex")), "box text " + vectors++);
+        }
+        for (Map<String, Object> v : list(kat, "signed")) ok(Osf.verify(s(v, "key"), s(v, "data"), s(v, "token"), s(v, "purpose")), "signed " + vectors++);
+        for (Map<String, Object> v : list(kat, "tokens")) {
+            PlanetToken t = PlanetToken.parse(s(v, "token"));
+            ok(t.info().equals(v.get("token")) && t.predict(n(v, "t")).equals(v.get("predict")), "token " + vectors++);
+        }
+        for (Map<String, Object> v : list(kat, "frames")) {
+            byte[] f = Channel.frame(Crypto.unhex(s(v, "dirKey")), PlanetToken.parse(s(v, "token")), (int) n(v, "type"), n(v, "seq"), n(v, "t"),
+                Crypto.unhex(s(v, "dataHex")));
+            ok(Crypto.hex(f).equals(v.get("frame")), "frame " + vectors++);
+        }
+        for (Map<String, Object> v : list(kat, "tx")) ok(Osf.canonicalTx(v.get("tx")).equals(v.get("canonical")), "tx " + vectors++);
+        System.out.println(vectors + " known-answer vectors");
+        ok(vectors >= 262, "all vectors were read");
+    }
+
+    // -- data ------------------------------------------------------------------------------------------------------
+
+    static void data() {
+        String k = Osf.newKey(), other = Osf.newKey(), c = Osf.encrypt(k, "비밀 🌍", "a");
+        ok(k.length() == 59 && Osf.decryptText(k, c, "a").equals("비밀 🌍"), "encrypt");
+        ok(Osf.decryptText(k, Osf.encrypt(k, "")).isEmpty() && !Osf.encrypt(k, "x").equals(Osf.encrypt(k, "x")), "empty and fresh");
+        byte[] big = Crypto.random(1_000_000);
+        ok(Arrays.equals(Osf.decrypt(k, Osf.encrypt(k, big)), big), "bytes");
+        rejected("wrong key or altered data", () -> Osf.decrypt(other, c, "a"), "wrong key");
+        rejected("wrong key or altered data", () -> Osf.decrypt(k, c), "wrong aad");
+        for (int i = 0; i < c.length(); i++) for (char r : "0A.".toCharArray()) if (c.charAt(i) != r) {
+            String bad = c.substring(0, i) + r + c.substring(i + 1);
+            rejected(null, () -> Osf.decrypt(k, bad, "a"), "altered " + i);
+        }
+        for (int i = 0; i < c.length(); i++) {
+            String cut = c.substring(0, i);
+            rejected(null, () -> Osf.decrypt(k, cut, "a"), "cut " + i);
+        }
+        for (String bad : new String[] {null, "", "....", c + "=", c + "\n", " " + c, c.replaceFirst("osfe", "osfs"), c.replaceFirst("\\.", ".0"), "osfe.9007199254740992.AAAAAAAAAAAAAAAAAAAAAA.AAAA"}) {
+            rejected("malformed", () -> Osf.decrypt(k, bad, "a"), "malformed " + bad);
+        }
+        for (String bad : new String[] {null, "", "osfk_", k.substring(1), k.substring(0, 58), k + "A", k + "=", k + "\n", k.toUpperCase(), "osfk__" + k.substring(6)}) {
+            refused(OsfException.InvalidKey.class, "not an osfk_ key", () -> Osf.encrypt(bad, "x"), "bad key");
+        }
+
+        String t = Osf.sign(k, "pay 100", "tx");
+        ok(Osf.verify(k, "pay 100", t, "tx") && Osf.verify(k, "pay 100", t, "tx", 60_000), "sign");
+        ok(!Osf.verify(k, "pay 101", t, "tx") && !Osf.verify(k, "pay 100", t) && !Osf.verify(other, "pay 100", t, "tx"), "sign: data, purpose, key");
+        for (int i = 0; i < t.length(); i++) ok(!Osf.verify(k, "pay 100", t.substring(0, i) + (t.charAt(i) == '1' ? '2' : '1') + t.substring(i + 1), "tx"), "altered token " + i);
+        for (String bad : new String[] {null, "", "...", t + "\n", t + ".", t.toUpperCase()}) ok(!Osf.verify(k, "pay 100", bad, "tx"), "bad token");
+        Key p = Key.parse(k);
+        byte[] d = {1, 2};
+        String old = p.sign(d, "data", 1_000_000);
+        ok(p.verify(d, old, "data", 5000L, 1_005_000) && !p.verify(d, old, "data", 5000L, 1_005_001), "age limit");
+        ok(p.verify(d, old, "data", 5000L, 999_000) && !p.verify(d, old, "data", 5000L, 998_999), "from the future");
+        ok(p.verify(d, old, "data") && !p.verify(d, old, "data", 5000), "no limit");
+        for (Act f : List.<Act>of(() -> Osf.tag(k, 1, "n", "Auth", ""), () -> Osf.tag(k, 1, "a|b", "auth", ""), () -> Osf.tag(k, -1, "n", "auth", ""),
+            () -> Osf.tag(k, 1L << 53, "n", "auth", ""), () -> Osf.tag(k, 1, "n\n", "auth", ""), () -> Osf.encrypt(k, "\ud800"))) {
+            refused(IllegalArgumentException.class, null, f, "bad argument");
+        }
+        ok(!Osf.verifyTag(k, 1, "a|b", "x", "auth", "") && !Osf.verifyTag(k, 1, "n", null, "auth", ""), "verifyTag refuses");
+
+        // The unused low bits of the last character must be zero: one text per value.
+        String last = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        String twin = k.substring(0, 58) + last.charAt(last.indexOf(k.charAt(58)) + 1);
+        refused(OsfException.InvalidKey.class, null, () -> Key.parse(twin), "second encoding of a key");
+        String[] part = c.split("\\.");
+        String salt = part[2].substring(0, 21) + last.charAt(last.indexOf(part[2].charAt(21)) + 1);
+        rejected("malformed", () -> Osf.decrypt(k, part[0] + "." + part[1] + "." + salt + "." + part[3], "a"), "second encoding of a salt");
+
+        // Nothing printable contains the secret.
+        String secret = k.substring(20, 40), hexSeed = Crypto.hex(Crypto.unb64u(k.substring(5))).substring(20, 60);
+        for (Object o : new Object[] {p, Link.connect(k, "a", "b"), new LoginClient("이순신", p), new LoginServer(k)}) {
+            ok(!o.toString().contains(secret) && !o.toString().contains(hexSeed), "toString " + o);
+        }
+        for (Act f : List.<Act>of(() -> Key.parse(k + "A"), () -> Osf.unlockKey(k, "pw"), () -> Osf.decrypt(k, k))) {
+            try {
+                f.run();
+                ok(false, "accepted");
+            } catch (Exception e) {
+                ok(!e.toString().contains(secret) && e.getCause() == null, "exception text");
+            }
+        }
+    }
+
+    static void passwords() {
+        String k = Osf.newKey(), l = Osf.lockKey(k, "긴 비밀번호 🌍");
+        ok(Osf.unlockKey(l, "긴 비밀번호 🌍").equals(k), "password");
+        rejected("wrong password or altered data", () -> Osf.unlockKey(l, "긴 비밀번호"), "wrong password");
+        rejected("wrong password or altered data", () -> Osf.unlockKey(l.substring(0, 60) + (l.charAt(60) == 'A' ? 'B' : 'A') + l.substring(61), "긴 비밀번호 🌍"), "altered lock");
+        for (String bad : new String[] {null, "", l.replace("600000", "1"), l.replace("600000", "0600000"), l + ".", l + "="}) {
+            rejected("malformed", () -> Osf.unlockKey(bad, "x"), "malformed lock");
+        }
+        ok(Osf.unlockKey(Osf.lockKey(k, ""), "").equals(k), "empty password");
+        refused(OsfException.InvalidKey.class, null, () -> Osf.lockKey("x", "pw"), "lock needs a key");
+    }
+
+    static void files() throws IOException {
+        String k = Osf.newKey();
+        Path dir = Files.createTempDirectory("osf-test"), a = dir.resolve("a"), b = dir.resolve("b"), c = dir.resolve("c");
+        try {
+            for (int len : new int[] {0, 1, 65535, 65536, 65537, 131072, 200000}) {
+                byte[] d = Crypto.random(len);
+                Files.write(a, d);
+                Osf.encryptFile(k, a, b);
+                Osf.decryptFile(k, b, c);
+                ok(Arrays.equals(Files.readAllBytes(c), d), "file " + len);
+                Files.delete(c);
+                byte[] e = Files.readAllBytes(b);
+                List<byte[]> bad = new ArrayList<>(List.of(Arrays.copyOf(e, e.length - 1), Arrays.copyOf(e, e.length + 1), Arrays.copyOf(e, 32), Arrays.copyOf(e, 31)));
+                if (len > 65536) {
+                    bad.add(Arrays.copyOf(e, 32 + 65552));                  // cut between chunks
+                    byte[] swapped = e.clone();                              // chunks exchanged
+                    int n = Math.min(65552, e.length - 32 - 65552);
+                    System.arraycopy(e, 32, swapped, 32 + 65552, n);
+                    System.arraycopy(e, 32 + 65552, swapped, 32, n);
+                    bad.add(swapped);
+                }
+                byte[] flip = e.clone();
+                flip[20] ^= 1;
+                bad.add(flip);
+                for (byte[] x : bad) {
+                    Files.write(b, x);
+                    rejected(null, () -> Osf.decryptFile(k, b, c), "altered file " + len);
+                    ok(!Files.exists(c), "no partial output");
+                }
+            }
+            try (var left = Files.list(dir)) { ok(left.count() == 2, "temporary files removed"); }
+        } finally {
+            for (Path p : new Path[] {a, b, c, dir}) Files.deleteIfExists(p);
+        }
+    }
+
+    static void json() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("\uffff", 1);
+        m.put("😀", -5L);                                  // above U+FFFF: last by code point, first by UTF-16 unit
+        m.put("a", Arrays.asList(true, null, "\u0001\"\\/\b\f\n\r\t\u007f\u2028", new Object[] {}, Map.of()));
+        String t = Osf.canonicalTx(m);
+        ok(t.equals("{\"a\":[true,null,\"\\u0001\\\"\\\\/\\b\\f\\n\\r\\t\u007f\u2028\",[],{}],\"\uffff\":1,\"😀\":-5}"), "canonical " + t);
+        ok(Osf.canonicalTx(Json.parse(t)).equals(t), "read back");
+        ok("이A/".equals(Json.parse(" \"\\uC774\\u0041\\/\" ")) && Json.parse("1.5e1").equals(15.0), "escapes and numbers");
+        for (Object bad : new Object[] {1.5, 5.0, 1L << 53, Map.of(1, 2), new Object()}) refused(IllegalArgumentException.class, null, () -> Osf.canonicalTx(bad), "not a transaction");
+        for (String bad : new String[] {"", "{", "[1,]", "{\"a\":1,}", "01", "+1", "1 2", "\"\n\"", "\"\\x\"", "\"\\u12\"", "\"\\u+123\"", "nul", "{a:1}", "'a'", "\"a", "\"\\", "-", "1.", repeat("[", 100_000)}) {
+            refused(IllegalArgumentException.class, "not JSON", () -> Json.parse(bad), "not JSON");
+        }
+    }
+
+    static void transactions() throws Exception {
+        String k = Osf.newKey();
+        TxVerifier bank = new TxVerifier();
+        Map<String, Object> tx = Map.of("to", "김좌진", "amount", 5);
+        String t = Osf.signTx(k, tx);
+        ok(!bank.accept(k, Map.of("to", "김좌진", "amount", 6), t) && !bank.accept(Osf.newKey(), tx, t) && !bank.accept(k, tx, null), "altered transaction");
+        ok(once(() -> bank.accept(k, new TreeMap<>(tx), t)) == 1 && !bank.accept(k, tx, t), "transaction once");
+        String old = Key.parse(k).sign(Crypto.utf8(Osf.canonicalTx(tx)), "tx", System.currentTimeMillis() - 61_000);
+        ok(!bank.accept(k, tx, old), "expired transaction");
+    }
+
+    /** Waits on the wall clock, which virtual machines sometimes set back. */
+    static void sleepUntil(long wallTime) throws InterruptedException {
+        while (System.currentTimeMillis() < wallTime) Thread.sleep(20);
+    }
+
+    /** Runs the same thing in 16 threads; returns how many succeeded. */
+    static int once(Callable<Boolean> f) throws Exception {
+        ExecutorService ex = Executors.newFixedThreadPool(16);
+        try {
+            int n = 0;
+            for (Future<Boolean> r : ex.invokeAll(Collections.nCopies(16, f))) if (r.get()) n++;
+            return n;
+        } finally {
+            ex.shutdown();
+        }
+    }
+
+    // -- login -----------------------------------------------------------------------------------------------------
+
+    static void login() throws Exception {
+        String master = Osf.newKey(), user = "이순신";
+        LoginServer srv = new LoginServer(master);
+        String key = srv.enroll(user);
+        LoginClient c = new LoginClient(user, key);
+        LoginClient.Hello h = LoginClient.Hello.fromJson(c.start().toJson());
+        LoginServer.Challenge ch = LoginServer.Challenge.fromJson(srv.challenge(h).toJson());
+        LoginClient.Answer a = LoginClient.Answer.fromJson(c.answer(ch).toJson());
+        List<String> tokens = Collections.synchronizedList(new ArrayList<>());
+        ok(once(() -> { String t = srv.login(a); if (t != null) tokens.add(t); return t != null; }) == 1 && srv.login(a) == null, "login once");
+        String tok = tokens.get(0);
+        ok(user.equals(srv.whoami(tok)) && srv.whoami(null) == null && srv.whoami(repeat("0", 64)) == null && srv.whoami(tok + "\n") == null, "whoami");
+        refused(OsfException.AlreadyEnrolled.class, user, () -> srv.enroll(user), "takeover");
+        refused(OsfException.class, "call start() first", () -> c.answer(ch), "answer twice");
+
+        LoginServer evil = new LoginServer(Osf.newKey());
+        evil.enroll(user);
+        for (LoginServer s : List.of(evil, new LoginServer(Osf.newKey()))) {
+            refused(OsfException.ServerNotAuthentic.class, "server proof is wrong or made for another site", () -> c.answer(s.challenge(c.start())), "fake server");
+        }
+        refused(OsfException.ServerNotAuthentic.class, "server proof is wrong or made for another site", () -> { c.start(); c.answer(ch); }, "replayed challenge");
+        for (LoginServer.Challenge bad : new LoginServer.Challenge[] {null, new LoginServer.Challenge(null, null, 0, null), new LoginServer.Challenge("x", "y", 1, "z")}) {
+            refused(OsfException.ServerNotAuthentic.class, "malformed server answer", () -> { c.start(); c.answer(bad); }, "malformed challenge");
+        }
+        // Wrong answers; each one uses up its challenge.
+        List<UnaryOperator<LoginClient.Answer>> changes = List.of(
+            x -> new LoginClient.Answer(x.id(), x.time(), x.tag().substring(1) + "g"), x -> new LoginClient.Answer(x.id(), x.time(), null),
+            x -> new LoginClient.Answer(x.id(), x.time() + 1, x.tag()), x -> new LoginClient.Answer(x.id(), x.time() - 1, x.tag()),
+            x -> new LoginClient.Answer(x.id(), Long.MIN_VALUE, x.tag()), x -> new LoginClient.Answer(x.id(), Long.MAX_VALUE, x.tag()));
+        for (UnaryOperator<LoginClient.Answer> f : changes) {
+            LoginClient.Answer good = c.answer(srv.challenge(c.start()));
+            ok(srv.login(f.apply(good)) == null && srv.login(good) == null, "altered answer");
+        }
+        // Correctly signed for a time before the challenge or in the future.
+        for (long shift : new long[] {-1, 60_000}) {
+            LoginClient.Hello m = c.start();
+            LoginServer.Challenge x = srv.challenge(m);
+            String u = Crypto.shaHex(user);
+            long time = x.time() + shift;
+            ok(srv.login(new LoginClient.Answer(x.id(), time, Osf.tag(key, time, m.nonce(), "login-c", u + "|" + x.id() + "|" + x.nonce()))) == null, "answer time " + shift);
+        }
+        LoginClient wrong = new LoginClient(user, Osf.newKey());
+        LoginServer.Challenge forWrong = srv.challenge(wrong.start());
+        refused(OsfException.ServerNotAuthentic.class, null, () -> wrong.answer(forWrong), "wrong user key");
+        ok(srv.login(null) == null && srv.login(new LoginClient.Answer(null, 0, null)) == null && srv.login(new LoginClient.Answer("q", 1, "")) == null, "junk");
+        ok(srv.challenge("김좌진", h.nonce()).proof().length() == 64, "unknown user looks the same");
+        for (String u : new String[] {null, "", "\ud800", repeat("이", 257)}) rejected("malformed", () -> srv.challenge(u, h.nonce()), "bad user");
+        for (String n : new String[] {null, "", h.nonce().toUpperCase() + "0", h.nonce() + "\n"}) rejected("malformed", () -> srv.challenge(user, n), "bad nonce");
+        for (String j : new String[] {null, "", "5", "[]", "{}", "{\"id\":1,\"time\":1,\"tag\":\"\"}", "{\"id\":\"q\",\"time\":1.0,\"tag\":\"\"}", "{\"id\":\"q\",\"time\":-1,\"tag\":\"\"}"}) {
+            rejected("malformed", () -> LoginClient.Answer.fromJson(j), "bad JSON");
+        }
+        // Too late, expired session, stored data useless without the master key.
+        Store store = Store.inMemory();
+        LoginServer quick = new LoginServer(master, store, 500, 500);
+        LoginClient kim = new LoginClient("김좌진", quick.enroll("김좌진"));
+        LoginClient.Answer late = kim.answer(quick.challenge(kim.start()));
+        sleepUntil(System.currentTimeMillis() + 700);
+        ok(quick.login(late) == null, "late answer");
+        String s = quick.login(kim.answer(quick.challenge(kim.start())));
+        ok("김좌진".equals(quick.whoami(s)), "short session");
+        sleepUntil(System.currentTimeMillis() + 700);
+        ok(quick.whoami(s) == null, "expired session");
+        rejected(null, () -> new LoginServer(Osf.newKey(), store).challenge(kim.start()), "wrong master key");
+
+        String second = srv.login(c.answer(srv.challenge(c.start())));
+        ok(srv.logout(second) && !srv.logout(second) && srv.whoami(second) == null && srv.whoami(tok) != null, "logout");
+        ok(srv.logoutEverywhere(user) == 1 && srv.whoami(tok) == null, "logout everywhere");
+        srv.remove(user);
+        ok(!srv.isEnrolled(user), "remove");
+    }
+
+    static void http() throws Exception {
+        HttpServer web = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        LoginServer srv = new LoginServer(Osf.newKey()).withSite("http://127.0.0.1:" + web.getAddress().getPort());
+        String key = srv.enroll("이순신");
+        web.createContext("/challenge", x -> reply(x, 200, srv.challenge(LoginClient.Hello.fromJson(new String(x.getRequestBody().readAllBytes(), "UTF-8"))).toJson()));
+        web.createContext("/login", x -> {
+            String t = srv.login(LoginClient.Answer.fromJson(new String(x.getRequestBody().readAllBytes(), "UTF-8")));
+            reply(x, t == null ? 401 : 200, String.valueOf(t));
+        });
+        web.start();
+        try {
+            URI base = URI.create("http://127.0.0.1:" + web.getAddress().getPort());
+            ok("이순신".equals(srv.whoami(new LoginClient("이순신", key).login(base.resolve("/challenge"), base.resolve("/login")))), "login over HTTP");
+            rejected("login refused (HTTP 404)", () -> new LoginClient("이순신", key).login(base.resolve("/none"), base.resolve("/login")), "HTTP error");
+            URI relay = URI.create("http://localhost:" + web.getAddress().getPort());      // forwards everything to the real server
+            refused(OsfException.ServerNotAuthentic.class, "server proof is wrong or made for another site", () -> new LoginClient("이순신", key).login(relay.resolve("/challenge"), relay.resolve("/login")), "relayed login");
+            ok(LoginClient.origin(URI.create("HTTPS://Example.com:443/a")).equals("https://example.com") && LoginClient.origin(URI.create("https://[::1]:8443/x")).equals("https://[::1]:8443"), "origin");
+        } finally {
+            web.stop(0);
+        }
+    }
+
+    static void reply(HttpExchange x, int status, String body) throws IOException {
+        byte[] b = Crypto.utf8(body);
+        x.sendResponseHeaders(status, b.length);
+        x.getResponseBody().write(b);
+        x.close();
+    }
+
+    // -- link ------------------------------------------------------------------------------------------------------
+
+    static final class Two {
+        final Link b, a;
+        Two(String k, Link.Options o) {
+            b = Link.connect(k, "drone-7", "기지", o);
+            a = Link.accept(k, "기지", "drone-7", o);
+        }
+        /** Delivers messages up to number `n` and returns that message without delivering it (null: run to the end). */
+        byte[] upTo(int n) {
+            byte[] m = b.hello();
+            for (int i = 1; i < n && m != null; i++) m = (i % 2 == 1 ? a : b).step(m);
+            return m;
+        }
+        /** The connecting side's estimate is wrong by at most half its round trip. */
+        boolean clocksAgree() {
+            long before = b.channel().time(), other = a.channel().time(), after = b.channel().time();
+            double error = b.rttMs() / 2 + 3;
+            return other >= before - error && other <= after + error;
+        }
+        Two open() { ok(upTo(9) == null && a.channel() != null && b.channel() != null, "handshake"); return this; }
+    }
+
+    static Two two(String k) { return new Two(k, new Link.Options()); }
+
+    static void handshake() throws Exception {
+        String k = Osf.newKey();
+        for (int i = 0; i < 100; i++) {
+            Two t = two(k).open();
+            ok(t.a.channel().session().equals(t.b.channel().session()) && t.clocksAgree(), "same session");
+        }
+        for (int n = 1; n <= 6; n++) for (int variant = 0; variant < 6; variant++) {      // every message altered, cut, replaced
+            Two t = two(k);
+            byte[] m = t.upTo(n), bad = m.clone();
+            Link to = n % 2 == 1 ? t.a : t.b;
+            if (variant < 3) bad[m.length * (variant + 1) / 4] ^= 1;
+            else if (variant == 3) bad = Arrays.copyOf(m, m.length - 2);
+            else if (variant == 4) bad = new byte[] {(byte) 0xff};
+            else bad = null;
+            byte[] x = bad;
+            rejected(null, () -> to.step(x), "message " + n + " altered " + variant);
+            rejected("handshake already failed", () -> to.step(m), "failed for good");
+            ok(to.channel() == null, "no channel");
+        }
+        for (int n = 1; n <= 4; n++) {                                                     // replayed: the next step gets the old message again
+            Two t = two(k);
+            byte[] m = t.upTo(n);
+            Link to = n % 2 == 1 ? t.a : t.b;
+            to.step(m);
+            rejected(null, () -> to.step(m), "message " + n + " twice");
+        }
+        Two done = two(k).open();
+        refused(OsfException.class, "unexpected message", () -> done.a.step(new byte[1]), "after the end");
+        refused(OsfException.class, "unexpected message", () -> two(k).b.step(new byte[1]), "step before hello");
+        refused(OsfException.class, null, () -> two(k).a.hello(), "hello on the wrong side");
+        // Messages of another handshake with the same key.
+        Two x = two(k), y = two(k);
+        byte[] foreign = y.upTo(2);
+        x.upTo(2);
+        rejected(null, () -> x.b.step(foreign), "answer of another handshake");
+
+        rejected("request not authentic", () -> Link.accept(Osf.newKey(), "기지", "drone-7").step(two(k).b.hello()), "wrong key");
+        rejected("wrong suite or identity", () -> Link.accept(k, "기지", "drone-8").step(two(k).b.hello()), "wrong peer");
+        rejected("wrong suite or identity", () -> two(k).a.step(request(k, "X25519MLKEM768", repeat("ab", 32))), "wrong suite");
+        rejected("malformed", () -> two(k).a.step(request(k, "X25519", repeat("00", 32))), "public key of small order");
+        rejected("malformed", () -> two(k).a.step(request(k, "X25519", repeat("ab", 31))), "short public key");
+        // A peer with the right keys and a wrong prediction.
+        for (int late : new int[] {-1, 0, 5000}) {
+            Two t = two(k);
+            t.upTo(3);
+            long now = System.currentTimeMillis() + late;
+            rejected("prediction does not match", () -> t.a.step(Crypto.utf8(t.b.seal(t.b.hsB, 3, now + "|" + repeat("0", 64)))), "wrong prediction");
+        }
+        // A lost message: the side that waits gives up after 30 s.
+        Two lost = two(k);
+        byte[] m2 = lost.upTo(2);
+        lost.b.start -= 30_001;
+        rejected("handshake took too long", () -> lost.b.step(m2), "lost message");
+        // Relay limit: both round trips are slow.
+        Two slow = new Two(k, new Link.Options().maxRttMs(15));
+        rejected("round trip too long (possible relay)", () -> {
+            byte[] m = slow.b.hello();
+            for (Link s = slow.a; m != null; s = s == slow.a ? slow.b : slow.a) { Thread.sleep(20); m = s.step(m); }
+        }, "relay limit");
+        // One slow round trip is tolerated: the shorter one counts.
+        Two uneven = two(k);
+        byte[] m = uneven.b.hello();
+        Thread.sleep(300);
+        for (Link s = uneven.a; m != null; s = s == uneven.a ? uneven.b : uneven.a) m = s.step(m);
+        ok(uneven.b.rttMs() < 300 && uneven.clocksAgree(), "clock after a slow start");
+        for (String[] id : new String[][] {{"a", "a"}, {"", "b"}, {"a|b", "c"}, {"a\n", "b"}, {null, "b"}, {"a", repeat("x", 129)}, {"\ud800", "b"}}) {
+            refused(IllegalArgumentException.class, null, () -> Link.connect(k, id[0], id[1]), "bad device id");
+        }
+        ok(Link.connect(k, repeat("😀", 128), "b") != null, "128 characters are fine");
+    }
+
+    /** First message with a correct tag and any suite and public key. */
+    static byte[] request(String k, String suite, String publicKey) {
+        String nb = repeat("cd", 32), m = "1|" + suite + "|기지|drone-7|" + nb + "|5|" + publicKey;
+        return Crypto.utf8(LoginClient.json("m", m, "tag", Osf.tag(k, 5, nb, "link1", Crypto.shaHex(m))));
+    }
+
+    static void channel() throws Exception {
+        String k = Osf.newKey();
+        Two t = new Two(k, new Link.Options().deltaMs(60_000)).open();          // this part tests everything except freshness
+        Channel a = t.a.channel(), b = t.b.channel();
+        int count = 3000;
+        List<byte[]> frames = new ArrayList<>();
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < count; i++) { frames.add(a.seal("m" + i)); order.add(i); }
+        // Lost: every fifth. Reordered: shuffled in groups of 500. Repeated: every frame delivered is delivered again later.
+        for (int i = 0; i < count; i += 500) Collections.shuffle(order.subList(i, i + 500), new Random(7));
+        boolean good = true;
+        for (int i : order) if (i % 5 != 0) good &= Crypto.text(b.open(frames.get(i))).equals("m" + i);
+        ok(good, "frames with loss and reordering");
+        int replays = 0;
+        for (int i : order) if (i % 5 != 0 || i < count - 1 - 1024) {
+            try { b.open(frames.get(i)); } catch (OsfException.Rejected e) { if (e.reason().equals("replay")) replays++; }
+        }
+        int expected = 0;
+        for (int i = 0; i < count; i++) if (i % 5 != 0 || i < count - 1 - 1024) expected++;
+        ok(replays == expected, "every replay refused: " + replays + " of " + expected);
+        ok(Crypto.text(b.open(frames.get(count - 5))).equals("m" + (count - 5)), "late frame inside the window");
+
+        byte[] f = a.seal(new byte[] {9}, 200);
+        for (int i = 0; i < f.length; i++) for (int bit : new int[] {1, 128}) {
+            byte[] bad = f.clone();
+            bad[i] ^= (byte) bit;
+            rejected(null, () -> b.open(bad), "altered frame byte " + i);
+        }
+        for (int i = 0; i < f.length; i++) {
+            byte[] cut = Arrays.copyOf(f, i);
+            rejected(i < 34 ? "malformed" : "forged", () -> b.open(cut), "cut frame " + i);
+        }
+        rejected("malformed", () -> b.open(null), "null frame");
+        Channel.Frame got = b.openTyped(f);
+        ok(got.type() == 200 && got.data()[0] == 9, "type");
+        rejected("forged", () -> a.open(a.seal("x")), "reflection");
+        rejected("forged", () -> new Two(k, new Link.Options().deltaMs(60_000)).open().b.channel().open(a.seal("x")), "frame of another link");
+        byte[] back = b.seal("");
+        ok(a.open(back).length == 0, "other direction, empty");
+        refused(IllegalArgumentException.class, null, () -> a.seal(new byte[0], 256), "type range");
+        byte[] same = a.seal("once");
+        ok(once(() -> { try { b.open(same); return true; } catch (OsfException.Rejected e) { return false; } }) == 1, "concurrent replay");
+        List<byte[]> many = Collections.synchronizedList(new ArrayList<>());
+        ok(once(() -> { for (int i = 0; i < 200; i++) many.add(a.seal("x")); return true; }) == 16
+            && many.stream().map(x -> Crypto.u64(x, 2)).distinct().count() == 3200, "sequence numbers are unique across threads");
+
+        Two old = new Two(k, new Link.Options().deltaMs(50)).open();
+        byte[] late = old.a.channel().seal("x");
+        Thread.sleep(120);
+        rejected("stale", () -> old.b.channel().open(late), "stale");
+        Two brief = new Two(k, new Link.Options().activeMs(1000)).open();
+        byte[] last = brief.a.channel().seal("x");
+        Thread.sleep(1100);
+        rejected("expired", () -> brief.b.channel().open(last), "expired");
+        refused(OsfException.class, "channel expired: make a new link", () -> brief.a.channel().seal("x"), "expired sender");
+        byte[] fresh = a.seal("x");
+        b.close();
+        rejected("expired", () -> b.open(fresh), "closed");
+        refused(OsfException.class, null, () -> b.seal("x"), "closed sender");
+    }
+
+    // --------------------------------------------------------------------------------------------------------------
+
+    static int run(Path vectors) throws Exception {
+        Map<String, Act> parts = new LinkedHashMap<>();
+        parts.put("known answers", () -> knownAnswers(vectors));
+        parts.put("data", OsfTest::data);
+        parts.put("passwords", OsfTest::passwords);
+        parts.put("files", OsfTest::files);
+        parts.put("json", OsfTest::json);
+        parts.put("transactions", OsfTest::transactions);
+        parts.put("login", OsfTest::login);
+        parts.put("http", OsfTest::http);
+        parts.put("handshake", OsfTest::handshake);
+        parts.put("channel", OsfTest::channel);
+        ExecutorService ex = Executors.newFixedThreadPool(4);
+        Map<String, Future<?>> running = new LinkedHashMap<>();
+        parts.forEach((name, f) -> running.put(name, ex.submit(() -> { f.run(); return null; })));
+        for (Map.Entry<String, Future<?>> r : running.entrySet()) {
+            try {
+                r.getValue().get();
+            } catch (Exception e) {
+                ok(false, r.getKey() + " stopped: " + e.getCause());
+                e.getCause().printStackTrace(System.out);
+            }
+        }
+        ex.shutdown();
+        System.out.println("java " + Runtime.version().feature() + ": " + CHECKS + " checks, " + FAILED + " failed");
+        return FAILED.get();
+    }
+
+    /** For `mvn test`. */
+    public void testAll() throws Exception {
+        if (run(Path.of("..", "kat", "vectors.json")) != 0) throw new AssertionError("see the output above");
+    }
+
+    public static void main(String[] args) throws Exception { System.exit(run(Path.of(args[0])) == 0 ? 0 : 1); }
+}

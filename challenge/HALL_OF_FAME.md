@@ -5,7 +5,7 @@ here — permanently, with public credit.
 
 | # | who | date | challenge | method (summary) |
 |---|-----|------|-----------|------------------|
-| — | _no one yet_ | — | forgery v1 | — |
+| — | _no one yet_ | — | forgery | — |
 
 > Think you broke it? Open a GitHub issue titled **`SOLVED`** with your `tag*`
 > and a short write-up. We verify against `commit_tag` and add you here.

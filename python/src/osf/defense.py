@@ -6,147 +6,115 @@
 # requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 # https://github.com/winnerbrothers/osf
 
-"""
-OSF defense — on-device command authentication for weapons / UAV / UGV /
-satellites, byte-compatible with the deployed planet-core Defense API.
+"""Command authentication for unmanned vehicles, ground stations and similar links.
 
-Runs entirely on the device (no server round-trip): environment-adaptive
-time window Δ, replay rejection, clock-skew (spoof) rejection, HMAC command
-signing bound to sender state, and heartbeat drift detection.
+    ground = CommandLink(channel_a);  vehicle = CommandLink(channel_b, on_lost="return_home")
+    frame  = ground.command("waypoint", {"lat": 37.5, "lon": 127.0})
+    v      = vehicle.receive(frame)       # v.accepted, v.reason, v.name, v.args
+    vehicle.status()                      # link state; call it periodically
 
-Δ table and the sign/verify string layout mirror
-`src/lib/defense-helpers.ts` and `src/lib/planet-store.ts` exactly, so an
-osf-native device interoperates with the existing /api/v1/defense server.
+What it does: refuses forged, altered, replayed, delayed and reflected commands, and notices when
+the link is jammed or attacked so the vehicle can run its own fail-safe.
+What it cannot do: stop radio jamming, or help once the key is stolen.
 """
 from __future__ import annotations
 
+import json
+import time
+from collections import Counter, deque
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Set, Tuple
+from typing import Any, Dict, Optional
 
-from ._crypto import sha256_hex, hmac_sign, hmac_verify, hex_to_bytes, random_nonce
+from .core import Rejected, now_ms
+from .link import Channel
 
-# Δ in milliseconds per operating environment (planet-store.ts DELTA_MS_BY_ENV)
-DELTA_MS_BY_ENV: Dict[str, float] = {
-    "gps_disciplined": 0.1,   # 100 µs  — PTP-synced satellite payload / GNSS
-    "datacenter": 1.0,        # 1 ms    — single rack / MEC / GCS datacenter
-    "lan": 10.0,              # 10 ms   — military LAN / KJCCS / tactical LAN
-    "field": 50.0,            # 50 ms   — tactical field / drone GCS / EW
-    "satellite": 100.0,       # 100 ms  — LEO/MEO/GEO sat-ground
-    "space": 500.0,           # 500 ms  — deep space / GPS-denied (heavy jamming)
-}
+#: Freshness window (ms) presets. The window must exceed one-way delay plus clock error of the real link.
+DELTA_MS = {"datacenter": 5, "lan": 20, "field": 100, "satellite_leo": 200, "satellite_geo": 800, "internet": 2000}
+
+CMD, BEAT = 1, 2
 
 
-def delta_ms(environment: str) -> float:
-    try:
-        return DELTA_MS_BY_ENV[environment]
-    except KeyError:
-        raise ValueError(f"unknown environment: {environment!r}")
+@dataclass(frozen=True)
+class Verdict:
+    accepted: bool
+    reason: str = "ok"                 # ok | malformed | stale | replay | forged | expired
+    name: str = ""
+    args: Dict[str, Any] = field(default_factory=dict)
 
 
-def derive_session_key(
-    init_state_hash: str,
-    respond_state_hash: str,
-    init_ephemeral_pub: str,
-    respond_ephemeral_pub: str,
-    handshake_id: str,
-) -> str:
-    """Transcript-binding session key. Matches defense-helpers deriveSessionKey.
+@dataclass(frozen=True)
+class LinkStatus:
+    state: str                         # ok | degraded | attack | lost
+    action: str                        # "continue", or the configured fail-safe when lost
+    silence_ms: int
+    loss_percent: float
+    rejected: Dict[str, int]
 
-    (Note: this binds the 3-round transcript; channel *confidentiality* comes
-    from the ECDH-derived transport key — see osf.messaging. Kept identical to
-    the deployed server for command-MAC interop.)
+
+class CommandLink:
+    """Commands and heartbeats over an established :class:`osf.link.Channel`."""
+
+    def __init__(self, channel: Channel, *, beat_ms: int = 200, lost_after_ms: int = 1500,
+                 on_lost: str = "hold", attack_threshold: int = 5):
+        self.ch, self.beat_ms, self.lost_after_ms = channel, beat_ms, lost_after_ms
+        self.on_lost, self.attack_threshold = on_lost, attack_threshold
+        self._last = time.monotonic()
+        self._good: deque = deque(maxlen=256)              # (arrival, seq)
+        self._bad: deque = deque(maxlen=4096)              # (arrival, reason)
+
+    def command(self, name: str, args: Optional[Dict[str, Any]] = None) -> bytes:
+        return self.ch.seal(json.dumps([name, args or {}], separators=(",", ":")).encode(), CMD)
+
+    def heartbeat(self) -> bytes:
+        """Send one every `beat_ms`, so silence is noticed even when no command is due."""
+        return self.ch.seal(b"", BEAT)
+
+    def receive(self, frame: bytes) -> Verdict:
+        try:
+            kind, data = self.ch.open_typed(frame)
+        except Rejected as e:
+            self._bad.append((time.monotonic(), e.reason))
+            return Verdict(False, e.reason)
+        self._last = time.monotonic()
+        self._good.append((self._last, int.from_bytes(frame[2:10], "big")))
+        if kind != CMD:
+            return Verdict(True, name="heartbeat")
+        name, args = json.loads(data)
+        return Verdict(True, name=name, args=args)
+
+    def status(self) -> LinkStatus:
+        now = time.monotonic()
+        silence = int((now - self._last) * 1000)
+        since = now - 10
+        bad = Counter(r for t, r in self._bad if t >= since)
+        seqs = [s for t, s in self._good if t >= since]
+        span = max(seqs) - min(seqs) + 1 if seqs else 0
+        loss = 100.0 * (1 - len(seqs) / span) if span else (100.0 if silence > self.beat_ms * 3 else 0.0)
+        if silence > self.lost_after_ms:
+            state = "lost"
+        elif sum(bad.values()) >= self.attack_threshold:
+            state = "attack"
+        elif loss > 20 or silence > self.beat_ms * 3:
+            state = "degraded"
+        else:
+            state = "ok"
+        return LinkStatus(state, self.on_lost if state == "lost" else "continue", silence, round(loss, 1), dict(bad))
+
+
+class ClockGuard:
+    """Notice sudden changes of the system clock, e.g. from spoofed satellite time.
+
+    Compares wall clock and monotonic clock. A slow drift below `tolerance_ms` per check is not detected.
+    Channels are unaffected by such jumps: after the handshake they run on the monotonic clock.
     """
-    return sha256_hex(
-        f"{init_state_hash}|{respond_state_hash}|{init_ephemeral_pub}|{respond_ephemeral_pub}|{handshake_id}"
-    )
 
+    def __init__(self, tolerance_ms: float = 250):
+        self.tolerance_ms = tolerance_ms
+        self._w, self._m = now_ms(), time.monotonic()
 
-def _command_message(command: str, sender_state_hash: str, nonce: str, ts: int, cmd_id: str) -> str:
-    return f"{command}|{sender_state_hash}|{nonce}|{ts}|{cmd_id}"
-
-
-def command_sign(
-    session_key_hex: str, command: str, sender_state_hash: str, nonce: str, ts: int, cmd_id: str
-) -> str:
-    """HMAC-SHA-256 sign a command. Matches defense-helpers signCommand."""
-    key = hex_to_bytes(session_key_hex)
-    return hmac_sign(key, _command_message(command, sender_state_hash, nonce, ts, cmd_id))
-
-
-def command_verify(
-    session_key_hex: str,
-    command: str,
-    sender_state_hash: str,
-    nonce: str,
-    ts: int,
-    cmd_id: str,
-    signature_hex: str,
-) -> bool:
-    key = hex_to_bytes(session_key_hex)
-    return hmac_verify(key, _command_message(command, sender_state_hash, nonce, ts, cmd_id), signature_hex)
-
-
-@dataclass
-class Device:
-    """A registered defense device (weapon, UAV, UGV, satellite, ...)."""
-    device_id: str
-    classification: str
-    environment: str
-    callsign: str = ""
-    hsm_attested: bool = False
-    revoked: bool = False
-    _seen: Set[str] = field(default_factory=set)  # replay tracking (command ids)
-
-    @property
-    def delta_ms(self) -> float:
-        return delta_ms(self.environment)
-
-
-@dataclass
-class VerifyResult:
-    ok: bool
-    reason: Optional[str] = None
-    delta_ms: float = 0.0
-    skew_ms: float = 0.0
-
-
-def verify_command(
-    device: Device,
-    session_key_hex: str,
-    command: str,
-    sender_state_hash: str,
-    nonce: str,
-    ts: int,
-    cmd_id: str,
-    signature_hex: str,
-    server_now_ms: int,
-) -> VerifyResult:
-    """Full 4-stage command verification: revoked / replay / clock-skew / HMAC.
-
-    Mirrors the deployed /api/v1/defense/command/verify pipeline.
-    """
-    d = device.delta_ms
-    if device.revoked:
-        return VerifyResult(False, "device_revoked", d, 0.0)
-    if cmd_id in device._seen:
-        return VerifyResult(False, "replay_detected", d, 0.0)
-    skew = abs(server_now_ms - ts)
-    if skew > d:
-        return VerifyResult(False, "clock_skew_exceeds_delta", d, skew)
-    if not command_verify(session_key_hex, command, sender_state_hash, nonce, ts, cmd_id, signature_hex):
-        return VerifyResult(False, "signature_invalid", d, skew)
-    device._seen.add(cmd_id)  # commit only after full success
-    return VerifyResult(True, None, d, skew)
-
-
-@dataclass
-class HeartbeatResult:
-    alive: bool
-    drift_ms: float
-    within_delta: bool
-
-
-def heartbeat(device: Device, device_ts_ms: int, server_now_ms: int) -> HeartbeatResult:
-    """Device liveness + clock-drift detection."""
-    drift = abs(server_now_ms - device_ts_ms)
-    return HeartbeatResult(alive=True, drift_ms=drift, within_delta=drift <= device.delta_ms)
+    def check(self, wall_ms: Optional[int] = None) -> bool:
+        """True if the clock behaved since the last check. Pass `wall_ms` to test an external source."""
+        w, m = now_ms() if wall_ms is None else wall_ms, time.monotonic()
+        jump = (w - self._w) - (m - self._m) * 1000
+        self._w, self._m = w, m
+        return abs(jump) <= self.tolerance_ms

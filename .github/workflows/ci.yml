@@ -1,9 +1,5 @@
 name: osf-native CI
 
-# One KAT file (kat/test-vectors.json) is the single arbiter of correctness.
-# Every binding must reproduce it byte-for-byte or the build fails.
-# (Standalone-repo layout: the repo root IS the osf-native package.)
-
 on:
   push:
     branches: ["**"]
@@ -11,84 +7,169 @@ on:
   workflow_dispatch:
 
 jobs:
-  # 1. Python reference: stdlib-only core + attack harness + messaging (FS).
   python:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.9", "3.11", "3.13"]
+        include:
+          - { os: ubuntu-22.04, python: "3.9", pin: "cryptography==42.0.0" }    # oldest supported
+          - { os: ubuntu-latest, python: "3.11", pin: "" }
+          - { os: ubuntu-latest, python: "3.13", pin: "" }
+          - { os: windows-latest, python: "3.13", pin: "" }
+          - { os: macos-latest, python: "3.13", pin: "" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with:
-          python-version: "${{ matrix.python }}"
-      - name: install (editable + dev extras)
-        run: pip install -e "./python[dev]"
-      - name: KAT + use-cases + attack harness
-        run: cd python && python -m pytest tests -v
+        with: { python-version: "${{ matrix.python }}" }
+      - run: pip install -e "./python[dev]" ${{ matrix.pin }}
+      - run: python kat/generate_vectors.py --check
+      - run: python -m pytest python/tests -v
+      - run: osf attack
 
-  # 2. Rust core: cargo test runs the SAME KAT (tests/kat.rs).
-  rust-core:
+  hsm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q softhsm2
+      - run: pip install -e "./python[dev,hsm]"
+      - name: hardware-key test against SoftHSM2
+        run: |
+          mkdir -p tok && printf "directories.tokendir = $PWD/tok\nobjectstore.backend = file\n" > hsm.conf
+          export SOFTHSM2_CONF=$PWD/hsm.conf OSF_PKCS11=/usr/lib/softhsm/libsofthsm2.so
+          softhsm2-util --init-token --free --label osf --so-pin 1234 --pin 1234
+          python -m pytest python/tests/test_hsm.py -v | tee out && grep -q "1 passed" out
+
+  php:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { php: ["8.1", "8.4"] }
+    services:
+      mysql:
+        image: mysql:8
+        env: { MYSQL_ROOT_PASSWORD: test, MYSQL_DATABASE: osf }
+        ports: ["3306:3306"]
+        options: --health-cmd="mysqladmin ping -ptest" --health-interval=5s --health-retries=20
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: test }
+        ports: ["5432:5432"]
+        options: --health-cmd=pg_isready --health-interval=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with: { php-version: "${{ matrix.php }}", extensions: "pdo_sqlite, pdo_mysql, pdo_pgsql, sodium, openssl", tools: composer }
+      - name: tests with files, SQLite, MySQL and PostgreSQL
+        env:
+          OSF_DB_MYSQL: "mysql:host=127.0.0.1;dbname=osf|root|test"
+          OSF_DB_PGSQL: "pgsql:host=127.0.0.1|postgres|test"
+        run: php php/tests.php | tee out && grep -q "files, sqlite, mysql, pgsql" out
+      - name: Composer install from the repository
+        run: |
+          mkdir /tmp/app && cd /tmp/app && composer init -n --name=a/b
+          composer config repositories.osf "{\"type\":\"path\",\"url\":\"$GITHUB_WORKSPACE\"}"
+          composer require -n winnerbrothers/osf:@dev
+          php -r 'require "vendor/autoload.php"; $k = osf_new_key(); exit(osf_decrypt($k, osf_encrypt($k, "x")) === "x" ? 0 : 1);'
+
+  js:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: { node: [20, 24] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ matrix.node }}" }
+      - run: npm test
+
+  java:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: { java: ["17", "25"] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "${{ matrix.java }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: shivammathur/setup-php@v2
+        with: { php-version: "8.3", extensions: "sodium, openssl" }
+      - run: pip install cryptography
+      - run: bash java/test.sh
+      - run: mvn -B -q -Dosf.out=$RUNNER_TEMP/osfjava -f java/pom.xml package
+
+  dotnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: shivammathur/setup-php@v2
+        with: { php-version: "8.3", extensions: "sodium, openssl" }
+      - run: pip install cryptography
+      - run: bash dotnet/tests/run.sh
+      - run: dotnet pack dotnet/PlanetOsf.Link/PlanetOsf.Link.csproj -c Release --artifacts-path $RUNNER_TEMP/pack
+
+  dotnet-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x" }
+      - run: dotnet build dotnet/PlanetOsf.Link/PlanetOsf.Link.csproj -c Release
+
+  go:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: { go: ["1.24", stable] }
+    defaults: { run: { working-directory: go } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "${{ matrix.go }}", cache: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: shivammathur/setup-php@v2
+        with: { php-version: "8.3", extensions: "sodium, openssl" }
+      - run: pip install cryptography
+      - run: go vet ./...
+      - run: OSF_REQUIRE_INTEROP=1 go test -count=1 ./...
+      - run: OSF_REQUIRE_INTEROP=1 go test -count=1 -race -short ./...
+
+  rust-no-std:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: thumbv7em-none-eabihf }
+      - run: cd rust && cargo rustc --lib --release --no-default-features --target thumbv7em-none-eabihf --crate-type rlib
+
+  # Rust tests, C, every pair of languages over live links, differential fuzzing, documentation code.
+  all-languages:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-      - name: cargo test (KAT gate)
-        run: cd rust && cargo test --all-features -- --nocapture
-      - name: build C ABI cdylib + staticlib (embedded/weapon target)
-        run: cd rust && cargo build --release
-
-  # 3. PyO3 native wheel — same core, must match the pure-Python reference.
-  pyo3-wheel:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+        with: { workspaces: rust }
       - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: pip install maturin
-      - name: build native wheel
-        run: cd pyo3 && maturin build --release
-      - name: smoke-test the wheel matches KAT
-        run: |
-          pip install pyo3/target/wheels/*.whl
-          python - <<'PY'
-          import json, osf_native
-          d = json.load(open("kat/test-vectors.json"))
-          v = d["stateVectors"][0]; k = v["k"]; ex = v["expected"]
-          c = [k["coordinates"][a] for a in "xyz"]
-          a = [k["rotationAxis"][a] for a in "xyz"]
-          got = osf_native.state_hash(c, a, k["angularSpeed"], k["initialTimestamp"], v["t"], v["nonce"])
-          assert got == ex["stateHashNonce"], (got, ex["stateHashNonce"])
-          print("PyO3 wheel KAT[0] OK:", got)
-          PY
-
-  # 4. PHP extension (ext-php-rs) — the real osf.so for pecl/apt.
-  php-ext:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+        with: { python-version: "3.13" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
       - uses: shivammathur/setup-php@v2
-        with:
-          php-version: "8.3"
-      - name: build extension
-        run: cd php && cargo build --release
-      - name: smoke-load osf.so + check against KAT
-        run: |
-          SO=$(ls php/target/release/libphp_osf.so php/target/release/php_osf.so 2>/dev/null | head -1)
-          cp "$SO" osf.so
-          php -d extension=$(pwd)/osf.so -r '
-            $d = json_decode(file_get_contents("kat/test-vectors.json"), true);
-            $v = $d["stateVectors"][0]; $k = $v["k"]; $ex = $v["expected"];
-            $c = array_map("floatval", array_values($k["coordinates"]));
-            $a = array_map("floatval", array_values($k["rotationAxis"]));
-            $got = osf_state_hash($c, $a, floatval($k["angularSpeed"]), (int)$k["initialTimestamp"], (int)$v["t"], $v["nonce"]);
-            if ($got !== $ex["stateHashNonce"]) { fwrite(STDERR, "MISMATCH $got\n"); exit(1); }
-            echo "PHP ext KAT[0] OK: $got\n";
-            echo "osf_version=", osf_version(), " delta(space)=", osf_delta_ms("space"), "\n";
-          '
+        with: { php-version: "8.3", extensions: "sodium, openssl, pdo_sqlite" }
+      - run: pip install -e "./python[dev]"
+      - run: LINES_EACH=40 bash tools/check.sh
+      - run: python tools/test_docs.py
+      - run: python examples/python/drone_link.py
+      - run: python tools/independence.py

@@ -1,0 +1,13 @@
+{
+  "name": "planet-osf",
+  "version": "0.3.1",
+  "description": "OSF: passwordless login, encryption and device links with a time-rotating shared state, built on WebCrypto (HMAC-SHA-256, AES-256-GCM, X25519)",
+  "type": "module",
+  "types": "./js/osf.d.ts",
+  "exports": { "types": "./js/osf.d.ts", "default": "./js/osf.js" },
+  "files": ["js/osf.js", "js/osf.d.ts", "spec", "LICENSE", "LICENSE-COMMERCIAL.md", "PATENTS.md"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node js/test.mjs" },
+  "repository": "github:winnerbrothers/osf",
+  "license": "PolyForm-Noncommercial-1.0.0"
+}

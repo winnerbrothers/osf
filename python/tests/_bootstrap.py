@@ -14,7 +14,7 @@ _TESTS = os.path.dirname(os.path.abspath(__file__))
 _PY = os.path.dirname(_TESTS)                    # .../osf-native/python
 _ROOT = os.path.dirname(_PY)                     # .../osf-native
 SRC = os.path.join(_PY, "src")
-KAT_PATH = os.path.join(_ROOT, "kat", "test-vectors.json")
+KAT_PATH = os.path.join(_ROOT, "kat", "vectors-0.1.0.json")
 
 if SRC not in sys.path:
     sys.path.insert(0, SRC)

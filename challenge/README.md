@@ -1,5 +1,7 @@
 # OSF Public Forgery Challenge
 
+> This challenge covers the tag of package 0.1.0 (`osf.legacy`). Version 0.3.1 computes tags differently, see [the specification](../spec/OSF.md).
+
 **Break OSF: forge one authentication tag without the key.**
 
 OSF authenticates with a secret key `K = (p₀, â, ω, t₀)`. At time `t` it emits
@@ -14,7 +16,7 @@ Live page: **https://winnerbrothers.github.io/osf/**
 
 | field | meaning |
 |---|---|
-| `transcripts[]` | 128 genuine `{t, n, tag}` triples — `tag = osf.state_hash(K, t, n)` for one fixed secret `K`. This is exactly what a network eavesdropper sees. |
+| `transcripts[]` | 128 genuine `{t, n, tag}` triples — `tag = osf.legacy.state_hash(K, t, n)` for one fixed secret `K`. This is exactly what a network eavesdropper sees. |
 | `challenge.{t,n}` | the fresh target `(t*, nonce*)` you must forge a tag for |
 | `commit_tag` | `SHA-256(tag*)` — the win condition. `tag*` itself is secret. |
 | `commit_k` | `SHA-256(canonical K)` — published up front so the key cannot be swapped later |
@@ -47,7 +49,7 @@ We verify against `commit_tag` and add you to
 
 ## Reward
 
-**v1 = the wall** (Hall of Fame + public credit). Cash bounty tiers may follow.
+**The wall** (Hall of Fame + public credit). Cash bounty tiers may follow.
 
 ## Honesty guarantees
 
@@ -59,7 +61,7 @@ We verify against `commit_tag` and add you to
 
 ## Scope
 
-This tests the OSF v1 tag construction as published in `planet-osf`. It does **not**
+This tests the tag construction of `planet-osf` 0.1.0. It does **not**
 authorize attacks against any live system or service.
 
 ---

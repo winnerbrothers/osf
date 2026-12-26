@@ -1,0 +1,121 @@
+# OSF for Go
+
+Encryption, signed data, passwordless login and secure device links. Go 1.24 or newer, standard library only.
+Produces and accepts the same data as OSF for Python, PHP, JavaScript, Rust and C.
+
+## Install
+
+```bash
+go get github.com/winnerbrothers/osf/go@v0.3.1
+```
+
+    import osf "github.com/winnerbrothers/osf/go"
+
+## Encrypt
+
+```go
+key := osf.NewKey() // keep key.Text() secret, like a password
+box := osf.Encrypt(key, []byte("hello"))
+data, err := osf.Decrypt(key, box)
+if err != nil {
+	log.Fatal(err) // wrong key, or the box was altered
+}
+```
+
+Save the key with `key.Text()` and read it back with `osf.ParseKey(text)`. Printing a key shows only its fingerprint.
+`osf.LockKey(key, password)` and `osf.UnlockKey` protect a backup with a password.
+
+## Sign
+
+```go
+token := osf.Sign(key, []byte("pay 100"))
+fmt.Println(osf.Verify(key, []byte("pay 100"), token)) // true
+fmt.Println(osf.Verify(key, []byte("pay 900"), token)) // false
+```
+
+Both sides need the same key, so a token proves nothing to a third party. `SignFor` and `VerifyFor` add a purpose and a
+maximum age.
+
+## Login without a password
+
+```go
+server := osf.NewLoginServer(osf.NewKey(), nil)
+server.Site = "https://example.com" // the address users type
+key, _ := server.Enroll("이순신") // give key.Text() to the user once, over HTTPS
+client := osf.NewLoginClient("이순신", key)
+client.Site = "https://example.com" // the address this program is connected to
+
+challenge, _ := server.Challenge(client.Start()) // client -> server
+answer, err := client.Answer(challenge)          // server -> client; the server proves itself first
+if err != nil {
+	log.Fatal(err)
+}
+session, err := server.Login(answer) // client -> server
+```
+
+`server.WhoAmI(session)` returns the user. The messages are JSON structs; `client.Login` sends them over HTTP for you.
+`nil` keeps users in memory: a real server needs a `Store` over its database (seven short methods) and a master key that is
+saved outside that database.
+
+## Link two devices
+
+```go
+key := osf.NewKey() // already present in both devices
+drone, _ := osf.ConnectLink(key, "drone-7", "ground")
+ground, _ := osf.AcceptLink(key, "ground", "drone-7")
+
+m1, _ := drone.Hello() // six messages over UDP, TCP, serial, radio ...
+m2, _ := ground.Step(m1)
+m3, _ := drone.Step(m2)
+m4, _ := ground.Step(m3)
+m5, _ := drone.Step(m4)
+m6, _ := ground.Step(m5)
+if _, err := drone.Step(m6); err != nil {
+	log.Fatal(err)
+}
+
+frame, _ := ground.Channel().Seal([]byte("turn left")) // lost or reordered frames do no harm
+data, err := drone.Channel().Open(frame)
+```
+
+Check every error in a real program. The link uses X25519 with ML-KEM-768, like Python with a recent `cryptography`
+package. For a device that runs PHP, JavaScript, Rust or C, set `link.Suite = osf.SuiteX25519` before the first message.
+
+## Transactions that count once
+
+```go
+tx := map[string]any{"to": "김좌진", "amount": 500} // whole numbers or text, no fractions
+signed, _ := osf.SignTx(key, tx)
+
+bank := osf.NewTxVerifier(nil)
+first, _ := bank.Accept(key, tx, signed)
+second, _ := bank.Accept(key, tx, signed)
+```
+
+`first` is true, `second` is false.
+
+## Errors
+
+`osf.Reason(err)` gives the reason if data was refused, for example `malformed`, `forged`, `replay`, `stale` or `expired`.
+`Decrypt`, `Verify`, login servers and channels can be used from many goroutines; a `Link` or `LoginClient` from one.
+
+## Tests
+
+From a checkout of the repository, in this directory:
+
+```bash
+go vet ./... && go test ./... && go test -race -short ./...
+```
+
+`-short` leaves out the password tests and the 4,000 damaged inputs, which are slow with `-race` and use no goroutines.
+
+Tests with the other languages need `python3` with `cryptography`, `node` and `php`, and are skipped without them. Set
+`OSF_REQUIRE_INTEROP=1` to make a missing one an error.
+
+## Good to know
+
+This is a protocol on standard algorithms, not a validated cryptographic module, and it has had no independent security
+audit. What it does not protect against: [SECURITY.md](../SECURITY.md). Details: [specification](../spec/OSF.md).
+
+Free for noncommercial use under [PolyForm Noncommercial 1.0.0](../LICENSE). Commercial or production use needs a
+[separate licence](../LICENSE-COMMERCIAL.md).

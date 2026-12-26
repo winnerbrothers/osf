@@ -1,0 +1,126 @@
+/*
+ * OSF (Orbital State Function) for Java 17+. No dependencies.
+ *
+ * Copyright (c) 2026 Winner Brothers Group. All rights reserved.
+ * Applicant: LEE Junghoon. Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong.
+ * PCT application WO 2025/127469 A1; Korean patent KR 10-2725544 B1.
+ * Licensed under PolyForm Noncommercial 1.0.0 — commercial or production use
+ * requires a separate commercial license. See LICENSE-COMMERCIAL.md.
+ * https://github.com/winnerbrothers/osf
+ */
+package org.winnerbrothers.osf;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The Java side of the cross-language tests. Same protocols as interop/peer.*, interop/call.* and interop/fuzz.*:
+ *
+ * peer connect|accept KEY ME PEER   one side of a link over stdin/stdout, one hex message per line, then 5 frames each way
+ * call JSON                         one function call [name, arguments...], result as JSON
+ * fuzz FILE                         accept (1) or refuse (0) for every case in the file
+ * serve USER KEY                    login server: a JSON line [user, nonce] gives a challenge, an answer gives [session user]
+ */
+public final class Interop {
+    private Interop() {}
+
+    public static void main(String[] a) throws IOException {
+        BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        switch (a[0]) {
+            case "peer" -> peer(in, a[1], a[2], a[3], a[4]);
+            case "call" -> print(Osf.canonicalTx(call((List<?>) Json.parse(a[1]))));
+            case "fuzz" -> fuzz((Map<?, ?>) Json.parse(Files.readString(Path.of(a[1]))));
+            case "serve" -> serve(in, a[1], a[2]);
+            default -> throw new IllegalArgumentException(a[0]);
+        }
+    }
+
+    private static void print(String line) {
+        byte[] b = Crypto.utf8(line + "\n");
+        System.out.write(b, 0, b.length);
+        System.out.flush();
+    }
+
+    private static void peer(BufferedReader in, String role, String key, String me, String peer) throws IOException {
+        Link l = role.equals("connect") ? Link.connect(key, me, peer) : Link.accept(key, me, peer);
+        if (role.equals("connect")) print(Crypto.hex(l.hello()));
+        while (l.channel() == null) {
+            byte[] m = l.step(Crypto.unhex(in.readLine().trim()));
+            if (m != null) print(Crypto.hex(m));
+        }
+        byte[] last = null;
+        for (int i = 0; i < 5; i++) {
+            print(Crypto.hex(l.channel().seal(me + ":" + i)));
+            last = Crypto.unhex(in.readLine().trim());
+            if (!Crypto.text(l.channel().open(last)).equals(peer + ":" + i)) throw new IllegalStateException("wrong text");
+        }
+        try {
+            l.channel().open(last);
+            throw new IllegalStateException("replay accepted");
+        } catch (OsfException.Rejected e) {
+            System.err.println("ok " + l.channel().session());
+        }
+    }
+
+    private static Object call(List<?> f) {
+        String[] s = new String[f.size() + 1];
+        for (int i = 0; i < f.size(); i++) s[i] = f.get(i) instanceof String x ? x : null;
+        if (s[s.length - 2] != null) s[s.length - 1] = "";                 // default context
+        switch (s[0]) {
+            case "encrypt": return Osf.encrypt(s[1], s[2], s[3]);
+            case "decrypt": return Osf.decryptText(s[1], s[2], s[3]);
+            case "sign": return Osf.sign(s[1], s[2]);
+            case "verify": return Osf.verify(s[1], s[2], s[3]);
+            case "lock": return Osf.lockKey(s[1], s[2]);
+            case "unlock": return Osf.unlockKey(s[1], s[2]);
+            case "answer": {                                              // user, key, fixed client nonce, challenge
+                LoginClient c = new LoginClient(s[1], s[2]).withSite("https://example.com");
+                c.start(s[3]);
+                return Json.parse(c.answer(LoginServer.Challenge.fromJson(Osf.canonicalTx(f.get(4)))).toJson());
+            }
+            default: throw new IllegalArgumentException(s[0]);
+        }
+    }
+
+    private static void fuzz(Map<?, ?> d) {
+        String key = (String) d.get("key");
+        StringBuilder out = new StringBuilder();
+        for (Object c : (List<?>) d.get("cases")) {
+            String kind = (String) ((List<?>) c).get(0), text = (String) ((List<?>) c).get(1);
+            boolean good;
+            try {
+                good = switch (kind) {
+                    case "verify" -> Osf.verify(key, "x", text);
+                    case "decrypt" -> Osf.decrypt(key, text) != null;
+                    case "key" -> Key.parse(text) != null;
+                    default -> PlanetToken.parse(text) != null;
+                };
+            } catch (OsfException e) {
+                good = false;
+            }
+            out.append(good ? '1' : '0');
+        }
+        print(out.toString());
+    }
+
+    private static void serve(BufferedReader in, String user, String key) throws IOException {
+        LoginServer srv = new LoginServer(Osf.newKey()).withSite("https://example.com");
+        srv.enroll(user, key);
+        for (String line; (line = in.readLine()) != null; ) {
+            if (Json.parse(line) instanceof List<?> hello) {
+                print(srv.challenge((String) hello.get(0), (String) hello.get(1)).toJson());
+            } else {
+                List<Object> r = new ArrayList<>();
+                r.add(srv.whoami(srv.login(LoginClient.Answer.fromJson(line))));
+                print(Osf.canonicalTx(r));
+            }
+        }
+    }
+}

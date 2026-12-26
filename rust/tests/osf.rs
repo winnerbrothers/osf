@@ -1,0 +1,97 @@
+use osf_core::*;
+use serde_json::Value;
+
+fn kat() -> Value { serde_json::from_str(include_str!("../../kat/vectors.json")).unwrap() }
+fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap() }
+fn un(h: &str) -> Vec<u8> { (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect() }
+fn at(ms: u64) -> Now { Now { wall_ms: 1_767_225_600_000 + ms, mono_us: ms * 1000 } }
+fn rng() -> impl FnMut(&mut [u8]) { |b: &mut [u8]| os_random(b) }
+
+#[test]
+fn known_answers() {
+    let d = kat();
+    for v in d["tags"].as_array().unwrap() {
+        let k = Key::parse(s(v, "key")).unwrap();
+        let t = v["t"].as_u64().unwrap();
+        assert_eq!(k.text(), s(v, "key"));
+        assert_eq!(k.fingerprint(), s(v, "fingerprint"));
+        assert_eq!(hex(&k.state_key(t)), s(v, "stateKey"));
+        assert_eq!(tag(&k, t, s(v, "nonce"), s(v, "domain"), s(v, "aad")).unwrap(), s(v, "tag"));
+    }
+    for v in d["boxes"].as_array().unwrap() {
+        let p = decrypt(&Key::parse(s(v, "key")).unwrap(), s(v, "box"), s(v, "aad")).unwrap();
+        if let Some(h) = v["plainHex"].as_str() { assert_eq!(hex(&p), h) } else { assert_eq!(p.len(), 65536) }
+    }
+    for v in d["signed"].as_array().unwrap() {
+        assert!(verify(&Key::parse(s(v, "key")).unwrap(), s(v, "data").as_bytes(), s(v, "token"), "data", None, now()));
+    }
+    for v in d["tokens"].as_array().unwrap() {
+        let t = PlanetToken::parse(s(v, "token")).unwrap();
+        assert_eq!((t.info().as_str(), t.predict(v["t"].as_u64().unwrap()).as_str()), (s(v, "token"), s(v, "predict")));
+    }
+    for v in d["frames"].as_array().unwrap() {
+        let f = build_frame(&un(s(v, "dirKey")).try_into().unwrap(), &PlanetToken::parse(s(v, "token")).unwrap(),
+            v["type"].as_u64().unwrap() as u8, v["seq"].as_u64().unwrap(), v["t"].as_u64().unwrap(), &un(s(v, "dataHex")));
+        assert_eq!(hex(&f), s(v, "frame"));
+    }
+}
+
+#[test]
+fn altered_data_is_refused() {
+    let (k, mut r) = (Key::generate(now(), &mut rng()), rng());
+    let c = encrypt(&k, "비밀".as_bytes(), "a", now(), &mut r);
+    assert_eq!(decrypt(&k, &c, "a").unwrap(), "비밀".as_bytes());
+    assert!(decrypt(&k, &c, "b").is_err());
+    for i in 0..c.len() { for x in ["0", "A", "."] { if &c[i..i + 1] != x {
+        assert!(decrypt(&k, &format!("{}{x}{}", &c[..i], &c[i + 1..]), "a").is_err(), "{i}");
+    } } }
+    for bad in ["", "osfk_", &k.text()[..58], &(k.text() + "A")] { assert!(Key::parse(bad).is_err()) }
+}
+
+fn pair(k: &Key, opt: LinkOptions, delay: u64) -> Result<(Channel, Channel, u64)> {
+    let mut r = rng();
+    let (mut b, mut a) = (Link::connect(k, "b", "기지\"\\", opt)?, Link::accept(k, "기지\"\\", "b", opt)?);
+    let (mut t, mut m, mut to_a) = (0, Some(b.hello(at(0), &mut r)?), true);
+    while let Some(x) = m {
+        t += delay;
+        m = if to_a { &mut a } else { &mut b }.step(&x, at(t), &mut r)?;
+        to_a = !to_a;
+    }
+    Ok((b.into_channel().unwrap(), a.into_channel().unwrap(), t))
+}
+
+#[test]
+fn channel_window_loss_replay_expiry() {
+    let k = Key::generate(now(), &mut rng());
+    let (mut b, mut a, t) = pair(&k, LinkOptions { delta_ms: 100, active_ms: 10_000, max_rtt_us: Some(20_000) }, 5).unwrap();
+    assert_eq!(a.session(), b.session());
+    assert!(a.time(at(t)).abs_diff(b.time(at(t))) <= 5);
+    let f: Vec<_> = (0..5000u32).map(|i| b.seal(7, &i.to_be_bytes(), at(t)).unwrap()).collect();
+    for i in (0..5000).filter(|i| i % 3 != 0) { assert_eq!(a.open(&f[i], at(t)).unwrap(), (7, (i as u32).to_be_bytes().to_vec())) }
+    assert_eq!(a.open(&f[4999], at(t)), Err(Error::Replay));
+    assert_eq!(a.open(&f[4998], at(t)).unwrap().0, 7);           // late but new
+    assert_eq!(a.open(&f[4998], at(t)), Err(Error::Replay));
+    assert_eq!(a.open(&f[3000], at(t)), Err(Error::Replay));     // outside the window
+    assert_eq!(b.open(&f[0], at(t)), Err(Error::Forged));        // reflected
+    let g = b.seal(0, b"", at(t)).unwrap();
+    assert_eq!(a.open(&g, at(t + 200)), Err(Error::Stale));
+    assert_eq!(b.seal(0, b"", at(20_000)), Err(Error::Expired));
+    assert_eq!(pair(&k, LinkOptions { max_rtt_us: Some(20_000), ..Default::default() }, 15).err(), Some(Error::Relay));
+}
+
+#[test]
+fn every_handshake_bit_flip_is_refused() {
+    let k = Key::generate(now(), &mut rng());
+    for target in 0..6 { for pos in 0..40 {
+        let mut r = rng();
+        let o = LinkOptions::default();
+        let (mut b, mut a) = (Link::connect(&k, "b", "a", o).unwrap(), Link::accept(&k, "a", "b", o).unwrap());
+        let (mut m, mut n, mut refused) = (Some(b.hello(at(0), &mut r).unwrap()), 0, false);
+        while let Some(mut x) = m {
+            if n == target { let i = x.len() * pos / 40; x[i] ^= 1 }
+            match if n % 2 == 0 { &mut a } else { &mut b }.step(&x, at(1), &mut r) { Ok(y) => m = y, Err(_) => { refused = true; break } }
+            n += 1;
+        }
+        assert!(refused, "message {target} position {pos}");
+    } }
+}
