@@ -5,7 +5,7 @@
 //! Rights: Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong ·
 
 //! C ABI, declared in `include/osf.h`.
-use crate::{now, os_random, Error, Key, Link, LinkOptions};
+use crate::{now, os_random, Error, Key, Link, LinkOptions, Meeting, MeetingOptions};
 use core::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -135,5 +135,117 @@ pub unsafe extern "C" fn osf_link_open(l: *mut Link, frame: *const u8, len: usiz
 /// `l` is NULL or comes from [`osf_link_new`], and is not used afterwards.
 #[no_mangle]
 pub unsafe extern "C" fn osf_link_free(l: *mut Link) { if !l.is_null() { drop(Box::from_raw(l)) } }
+
+unsafe fn boxed<T>(f: impl FnOnce() -> Result<T, E>) -> *mut T {
+    let mut v = None;
+    guard(|| { v = Some(f()?); Ok(0) });
+    v.map_or(core::ptr::null_mut(), |v| Box::into_raw(Box::new(v)))
+}
+fn meeting_options(delta_ms: u64, active_ms: u64, max_rtt_ms: u64, idle_ms: u64) -> MeetingOptions {
+    let link = LinkOptions { delta_ms, active_ms, max_rtt_us: (max_rtt_ms > 0).then(|| max_rtt_ms.saturating_mul(1000)) };
+    MeetingOptions { link, idle_ms: (idle_ms > 0).then_some(idle_ms) }
+}
+/// # Safety
+/// See [`osf_new_key`]. Free the result with [`osf_meeting_free`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_request(key: *const c_char, me: *const c_char, peer: *const c_char, act: *const c_char, data: *const u8, len: usize,
+    delta_ms: u64, active_ms: u64, max_rtt_ms: u64, idle_ms: u64) -> *mut Meeting {
+    boxed(|| Ok(Meeting::request(&Key::parse(s(key)?)?, s(me)?, s(peer)?, s(act)?, bytes(data, len)?, meeting_options(delta_ms, active_ms, max_rtt_ms, idle_ms))?))
+}
+/// # Safety
+/// See [`osf_new_key`]. `allowed` has `count` strings. Free the result with [`osf_meeting_free`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_accept(key: *const c_char, me: *const c_char, peer: *const c_char, allowed: *const *const c_char, count: usize,
+    delta_ms: u64, active_ms: u64, max_rtt_ms: u64, idle_ms: u64) -> *mut Meeting {
+    boxed(|| {
+        if allowed.is_null() && count > 0 { return Err(E(BAD_ARG)) }
+        let acts = (0..count).map(|i| s(*allowed.add(i))).collect::<Result<Vec<_>, _>>()?;
+        Ok(Meeting::accept(&Key::parse(s(key)?)?, s(me)?, s(peer)?, &acts, meeting_options(delta_ms, active_ms, max_rtt_ms, idle_ms))?)
+    })
+}
+unsafe fn met<'a>(m: *mut Meeting) -> Result<&'a mut Meeting, E> { m.as_mut().ok_or(E(BAD_ARG)) }
+/// Room for the largest message that `start` or `step` can produce: a handshake message, or the act with its data.
+fn step_size(m: &Meeting) -> usize { OSF_MSG_MAX.max(35 + m.act().len() + m.data().len()) }
+/// # Safety
+/// `m` comes from [`osf_meeting_request`] or [`osf_meeting_accept`] and is used by one thread at a time.
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_start(m: *mut Meeting, out: *mut u8, cap: usize) -> i64 {
+    guard(|| {
+        let m = met(m)?;
+        if out.is_null() { return Err(E(BAD_ARG)) }
+        if cap < step_size(m) { return Err(E(TOO_SMALL)) }
+        put(&m.start(now(), &mut os_random)?, out, cap, false)
+    })
+}
+/// # Safety
+/// See [`osf_meeting_start`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_step(m: *mut Meeting, msg: *const u8, len: usize, out: *mut u8, cap: usize) -> i64 {
+    guard(|| {
+        let m = met(m)?;
+        if out.is_null() { return Err(E(BAD_ARG)) }
+        if cap < step_size(m) { return Err(E(TOO_SMALL)) }
+        match m.step(bytes(msg, len)?, now(), &mut os_random)? { Some(r) => put(&r, out, cap, false), None => Ok(0) }
+    })
+}
+/// # Safety
+/// See [`osf_meeting_start`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_ready(m: *mut Meeting) -> i32 { m.as_ref().is_some_and(|m| m.ready()) as i32 }
+/// # Safety
+/// See [`osf_meeting_start`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_alive(m: *mut Meeting) -> i32 { m.as_mut().is_some_and(|m| m.alive(now())) as i32 }
+/// # Safety
+/// See [`osf_meeting_start`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_act(m: *mut Meeting, out: *mut c_char, cap: usize) -> i64 { guard(|| put(met(m)?.act().as_bytes(), out as *mut u8, cap, true)) }
+/// # Safety
+/// See [`osf_meeting_start`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_data(m: *mut Meeting, out: *mut u8, cap: usize) -> i64 { guard(|| put(met(m)?.data(), out, cap, false)) }
+/// # Safety
+/// See [`osf_meeting_start`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_planets(m: *mut Meeting, out: *mut c_char, cap: usize) -> i64 {
+    guard(|| put(met(m)?.planets().ok_or(E(Error::Usage as i32 as i64))?.join(",").as_bytes(), out as *mut u8, cap, true))
+}
+/// # Safety
+/// See [`osf_meeting_start`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_say(m: *mut Meeting, data: *const u8, len: usize, out: *mut u8, cap: usize) -> i64 {
+    guard(|| { let d = room(data, len, out, cap)?; put(&met(m)?.say(d, now())?, out, cap, false) })
+}
+/// # Safety
+/// See [`osf_meeting_start`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_finish(m: *mut Meeting, data: *const u8, len: usize, out: *mut u8, cap: usize) -> i64 {
+    guard(|| { let d = room(data, len, out, cap)?; put(&met(m)?.finish(d, now())?, out, cap, false) })
+}
+/// Checked before anything is sealed: a message that does not fit must not end the act or use up a number.
+unsafe fn room<'a>(data: *const u8, len: usize, out: *mut u8, cap: usize) -> Result<&'a [u8], E> {
+    if out.is_null() { return Err(E(BAD_ARG)) }
+    if cap < len.saturating_add(34) { return Err(E(TOO_SMALL)) }
+    bytes(data, len)
+}
+/// # Safety
+/// See [`osf_meeting_start`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_hear(m: *mut Meeting, msg: *const u8, len: usize, out: *mut u8, cap: usize) -> i64 {
+    guard(|| {
+        let f = bytes(msg, len)?;
+        if out.is_null() { return Err(E(BAD_ARG)) }
+        if cap < len.saturating_sub(34) { return Err(E(TOO_SMALL)) }
+        put(&met(m)?.hear(f, now())?, out, cap, false)
+    })
+}
+/// # Safety
+/// See [`osf_meeting_start`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_end(m: *mut Meeting) { if let Some(m) = m.as_mut() { m.end() } }
+/// # Safety
+/// `m` is NULL or comes from [`osf_meeting_request`] or [`osf_meeting_accept`], and is not used afterwards.
+#[no_mangle]
+pub unsafe extern "C" fn osf_meeting_free(m: *mut Meeting) { if !m.is_null() { drop(Box::from_raw(m)) } }
 #[no_mangle]
 pub extern "C" fn osf_version() -> *const c_char { concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr() as *const c_char }

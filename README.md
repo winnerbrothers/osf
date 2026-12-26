@@ -62,7 +62,7 @@ turned on by the next attempt and is destroyed when the act ends.
 
 | | Python | PHP | JavaScript | Java | .NET | Go | Rust | C |
 |---|---|---|---|---|---|---|---|---|
-| Meeting | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
+| Meeting | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Login server: two planets per login | ✓ | ✓ | ✓ | – | – | – | – | – |
 | Storage planet | ✓ | – | ✓ | – | – | – | – | – |
 | Login server and client: registered planet | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
@@ -159,7 +159,7 @@ and Go run the same known answers, links and damaged inputs against Python, PHP 
 | Login website in Python | `python examples/python/web_login.py` → http://localhost:8421 |
 | The same in PHP | `php -S localhost:8422 examples/php/web_login.php` → http://localhost:8422 |
 | Drone link with loss, attacker and jamming over UDP | `python examples/python/drone_link.py` |
-| C | [examples/c/hello.c](examples/c/hello.c) |
+| C | [examples/c/hello.c](examples/c/hello.c) · [examples/c/meeting.c](examples/c/meeting.c) |
 
 ## Licence
 

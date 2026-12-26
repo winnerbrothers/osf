@@ -47,7 +47,7 @@ assert not door.alive and not phone.alive                      # both planets ar
 | `active_ms` | 3600000 | Longest life of the two planets |
 | `delta_ms` | 2000 | Oldest message accepted |
 | `max_rtt_ms` | none | Refuse a longer round trip, which limits how far away a relay can be |
-| `suite` | as for `Link` | `suite="X25519"` to meet a program in another language than Go |
+| `suite` | as for `Link` | `suite="X25519"` to meet a program in another language than Python or Go |
 
 Once the planets have met, a forged, altered, repeated or late message raises `Rejected` and does not end the meeting. After the
 end every call raises `Rejected("the planets are gone")`. If the last message is lost, one side does not learn the result: put an
@@ -55,6 +55,10 @@ identifier in the data of an act that must not be carried out twice.
 
 PHP `OSF\Meeting` with the same methods (`ready()`, `act()`, `data()`, `alive()`, `planets()` are methods). JavaScript `Meeting`:
 the methods return promises, options `idleMs`, `activeMs`, `deltaMs`, `maxRttMs`. Java, .NET and Go: see their own pages.
+Rust `osf_core::Meeting` with the same names; every call gets the time, and `start` and `step` a random generator, so it also works
+without an operating system. C `osf_meeting_request`, `osf_meeting_accept`, `osf_meeting_start`, `osf_meeting_step` and so on:
+[osf.h](../rust/include/osf.h), complete program [meeting.c](../examples/c/meeting.c). Both wipe the planets and the keys from memory; copies
+made while computing may remain.
 
 A PHP web server forgets everything between two requests. `$state = $m->freeze($master)` returns the encrypted meeting and
 `OSF\Meeting::thaw($master, $state)` continues it on the same server; `LoginServer::hold()` and `resume()` do this with your store.

@@ -19,7 +19,7 @@ extern "C" {
 enum {
     OSF_TOO_SMALL = -1, OSF_BAD_ARGUMENT = -2, OSF_INTERNAL = -3,
     OSF_MALFORMED = -10, OSF_INVALID_KEY = -11, OSF_FORGED = -12, OSF_EXPIRED = -13, OSF_STALE = -14, OSF_REPLAY = -15,
-    OSF_IDENTITY = -16, OSF_PREDICTION = -17, OSF_RELAY = -18, OSF_DEAD = -19, OSF_USAGE = -20
+    OSF_IDENTITY = -16, OSF_PREDICTION = -17, OSF_RELAY = -18, OSF_DEAD = -19, OSF_USAGE = -20, OSF_NOT_ALLOWED = -21
 };
 #define OSF_KEY_SIZE 60                                   /* including NUL */
 #define OSF_TAG_SIZE 65
@@ -27,6 +27,8 @@ enum {
 #define OSF_ENCRYPT_SIZE(n) (((size_t)(n) + 28) * 4 / 3 + 64)
 #define OSF_MSG_MAX 2048                                  /* handshake message buffer */
 #define OSF_FRAME_SIZE(n) ((size_t)(n) + 34)
+#define OSF_PLANETS_SIZE 130                              /* two addresses, a comma and NUL */
+#define OSF_MEETING_SIZE(n) ((size_t)(n) + 99 > OSF_MSG_MAX ? (size_t)(n) + 99 : OSF_MSG_MAX)   /* start and step; n: length of data */
 
 int64_t osf_new_key(char *out, size_t cap);
 int64_t osf_tag(const char *key, uint64_t t_ms, const char *nonce, const char *domain, const char *aad, char *out, size_t cap);
@@ -45,6 +47,28 @@ int32_t osf_link_is_open(osf_link *l);
 int64_t osf_link_seal(osf_link *l, uint8_t type, const uint8_t *data, size_t len, uint8_t *out, size_t cap);
 int64_t osf_link_open(osf_link *l, const uint8_t *frame, size_t len, uint8_t *type, uint8_t *out, size_t cap);
 void osf_link_free(osf_link *l);
+/*
+ * Meeting: two planets made for one act, gone when the act is done. Messages of start and step go back and forth until step returns 0;
+ * then osf_meeting_ready is 1 on both sides. `act` has 1 to 64 bytes. idle_ms = 0: no limit. NULL on bad arguments.
+ * Buffers: OSF_MEETING_SIZE(len) for start and step on the requesting side, OSF_MSG_MAX on the accepting side.
+ */
+typedef struct osf_meeting osf_meeting;
+osf_meeting *osf_meeting_request(const char *key, const char *me, const char *peer, const char *act, const uint8_t *data, size_t len,
+                                 uint64_t delta_ms, uint64_t active_ms, uint64_t max_rtt_ms, uint64_t idle_ms);
+osf_meeting *osf_meeting_accept(const char *key, const char *me, const char *peer, const char *const *allowed, size_t count,
+                                uint64_t delta_ms, uint64_t active_ms, uint64_t max_rtt_ms, uint64_t idle_ms);
+int64_t osf_meeting_start(osf_meeting *m, uint8_t *out, size_t cap);                                 /* requesting side starts */
+int64_t osf_meeting_step(osf_meeting *m, const uint8_t *msg, size_t len, uint8_t *out, size_t cap);  /* 0: nothing to send */
+int32_t osf_meeting_ready(osf_meeting *m);                 /* 1: the peer is proved and the act allowed; it can be carried out */
+int32_t osf_meeting_alive(osf_meeting *m);                 /* 0: the handshake is not complete yet, or the planets are gone. Checks the idle and the active time */
+int64_t osf_meeting_act(osf_meeting *m, char *out, size_t cap);
+int64_t osf_meeting_data(osf_meeting *m, uint8_t *out, size_t cap);        /* never longer than the message of the last step */
+int64_t osf_meeting_planets(osf_meeting *m, char *out, size_t cap);        /* addresses: accepting side, requesting side */
+int64_t osf_meeting_say(osf_meeting *m, const uint8_t *data, size_t len, uint8_t *out, size_t cap);      /* cap: OSF_FRAME_SIZE(len) */
+int64_t osf_meeting_hear(osf_meeting *m, const uint8_t *msg, size_t len, uint8_t *out, size_t cap);
+int64_t osf_meeting_finish(osf_meeting *m, const uint8_t *data, size_t len, uint8_t *out, size_t cap);   /* last message; ends the act */
+void osf_meeting_end(osf_meeting *m);                      /* forget both planets and all keys */
+void osf_meeting_free(osf_meeting *m);
 const char *osf_version(void);
 
 #ifdef __cplusplus

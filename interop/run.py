@@ -32,6 +32,9 @@ def link(pair):
 
 RUN = {"python": [sys.executable], "php": ["php"], "js": ["node"]}
 EXT = {"python": ".py", "php": ".php", "js": ".mjs"}
+MEET = {n: RUN[n] + ["meet" + EXT[n]] for n in RUN}
+if os.environ.get("OSF_C_MEET"):                         # built from interop/meet.c
+    MEET["c"] = [os.environ["OSF_C_MEET"]]
 
 
 def talk(first, second):
@@ -49,7 +52,7 @@ def talk(first, second):
 def meet(pair):
     a, b = pair
     k = osf.new_key()
-    good, info = talk(RUN[a] + ["meet" + EXT[a], "request", k, "이순신", "정문"], RUN[b] + ["meet" + EXT[b], "accept", k, "정문", "이순신"])
+    good, info = talk(MEET[a] + ["request", k, "이순신", "정문"], MEET[b] + ["accept", k, "정문", "이순신"])
     return good, f"meeting {a} -> {b}", info
 
 
@@ -95,7 +98,7 @@ def data(pair):
 
 
 jobs = [(link, p) for p in itertools.product(LANG, LANG)] + [(data, p) for p in itertools.product(CALL, CALL)]
-jobs += [(meet, p) for p in itertools.product(RUN, RUN)] + [(store, p) for p in itertools.product(('python', 'js'), repeat=2)]
+jobs += [(meet, p) for p in itertools.product(MEET, MEET)] + [(store, p) for p in itertools.product(('python', 'js'), repeat=2)]
 with ThreadPoolExecutor(4) as ex:
     res = list(ex.map(lambda j: j[0](j[1]), jobs))
 for good, name, info in res:

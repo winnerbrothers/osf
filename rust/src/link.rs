@@ -9,7 +9,7 @@ use crate::core_::*;
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::f64::consts::TAU;
 use x25519_dalek::{PublicKey, StaticSecret};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const SUITE: &str = "X25519";
 const WINDOW: u64 = 1024;
@@ -19,6 +19,9 @@ const MAX_FRAMES: u64 = 1 << 32;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanetToken { addr: String, p: Planet }
 
+impl Drop for PlanetToken {
+    fn drop(&mut self) { self.addr.zeroize(); let p = &mut self.p; [&mut p.t0, &mut p.lon, &mut p.lat, &mut p.az, &mut p.wh, &mut p.wv].into_iter().for_each(|x| x.zeroize()) }
+}
 impl PlanetToken {
     fn address(p: &Planet) -> String {
         hex(&sha256(&[format!("{LABEL}|addr|{}|{:016x}|{:016x}|{:016x}", p.t0, p.lon, p.lat, p.az).as_bytes()]))
@@ -53,6 +56,7 @@ impl PlanetToken {
         let [lon, lat, az] = self.p.at(t);
         hex(&sha256(&[format!("{LABEL}|pred|{}|{t}|{lon:016x}|{lat:016x}|{az:016x}", self.addr).as_bytes()]))
     }
+    /// The complete secret description; wipe it after use.
     pub fn info(&self) -> String {
         let p = &self.p;
         format!("{}|{}|{:016x}|{:016x}|{:016x}|{:016x}|{:016x}", self.addr, p.t0, p.lon, p.lat, p.az, p.wh, p.wv)
@@ -89,12 +93,16 @@ pub fn build_frame(k: &[u8; 32], tok: &PlanetToken, kind: u8, seq: u64, t: u64, 
 pub struct Channel {
     tk: [u8; 32], rk: [u8; 32], tt: PlanetToken, rt: PlanetToken,
     base_ms: u64, mono_us: u64, delta_ms: u64, expires: u64, session: String,
-    seq: u64, hi: Option<u64>, bits: [u64; 16],
+    seq: u64, hi: Option<u64>, bits: [u64; 16], ini: bool,
 }
 impl Drop for Channel { fn drop(&mut self) { self.tk.zeroize(); self.rk.zeroize() } }
 
 impl Channel {
     pub fn session(&self) -> &str { &self.session }
+    /// Addresses of the accepting and the connecting side's planet.
+    pub fn planets(&self) -> [&str; 2] { if self.ini { [&self.rt.addr, &self.tt.addr] } else { [&self.tt.addr, &self.rt.addr] } }
+    /// The active time has passed.
+    pub(crate) fn over(&self, now: Now) -> bool { self.time(now) >= self.expires }
     /// Shared link time; follows only the monotonic clock.
     pub fn time(&self, now: Now) -> u64 { self.base_ms.saturating_add(now.mono_us.saturating_sub(self.mono_us) / 1000) }
     pub fn seal(&mut self, kind: u8, data: &[u8], now: Now) -> Result<Vec<u8>> {
@@ -200,7 +208,7 @@ impl Link {
         self.keys(&m1, &m2, &ss);
         ss.zeroize();
         let t1 = PlanetToken::create(&self.k, &self.me, self.ta, rng);          // claim 9 (a)
-        let b = self.seal(false, 2, &t1.info());
+        let b = self.seal(false, 2, &Zeroizing::new(t1.info()));
         self.t1 = Some(t1);
         Ok(Some(json_out(&m2, "box", &b)))
     }
@@ -211,7 +219,7 @@ impl Link {
         let mut ss = dh(&self.x.take().ok_or(Error::Usage)?, f[3])?;
         self.keys(&self.m1.clone(), &m2, &ss);
         ss.zeroize();
-        let t1 = PlanetToken::parse(&self.unseal(false, 2, &b)?)?;
+        let t1 = PlanetToken::parse(&Zeroizing::new(self.unseal(false, 2, &b)?))?;
         if t1.p.t0 != parse_t(f[2])? { return Err(Error::Malformed) }
         self.sample(now, Some(t1.p.t0));
         let t2 = t1.p.t0;                                                       // the instant message 2 arrived
@@ -231,12 +239,12 @@ impl Link {
         self.sample(now, Some(t));
         self.relay_check()?;
         let t2 = PlanetToken::create(&self.k, &self.me, self.link_time(now), rng); // claim 9 (c)
-        let out = self.seal(true, 5, &t2.info());
+        let out = self.seal(true, 5, &Zeroizing::new(t2.info()));
         self.t2 = Some(t2);
         Ok(Some(out.into_bytes()))
     }
     fn on5(&mut self, msg: &str, now: Now) -> Result<Option<Vec<u8>>> {
-        let tok = PlanetToken::parse(&self.unseal(true, 5, msg)?)?;
+        let tok = PlanetToken::parse(&Zeroizing::new(self.unseal(true, 5, msg)?))?;
         self.sample(now, None);
         self.relay_check()?;
         let t2 = tok.p.t0.max(self.link_time(now));
@@ -282,16 +290,16 @@ impl Link {
     }
     fn finish(&mut self, now: Now) {
         let (t1, t2) = (self.t1.take().expect("set"), self.t2.take().expect("set"));
-        let th = sha256(&[&self.th, &sha256(&[t1.info().as_bytes()]), &sha256(&[t2.info().as_bytes()])]);
+        let th = sha256(&[&self.th, &sha256(&[Zeroizing::new(t1.info()).as_bytes()]), &sha256(&[Zeroizing::new(t2.info()).as_bytes()])]);
         let (ka, kb) = (self.expand("osf ch a>b", &th), self.expand("osf ch b>a", &th));
         let base_ms = self.link_time(now);
         let expires = t1.p.t0.min(t2.p.t0).saturating_add(self.opt.active_ms);
         let (tk, rk, tt, rt) = if self.ini { (kb, ka, t2, t1) } else { (ka, kb, t1, t2) };
         self.channel = Some(Channel { tk, rk, tt, rt, base_ms, mono_us: now.mono_us, delta_ms: self.opt.delta_ms, expires,
-            session: hex(&th[..8]), seq: 0, hi: None, bits: [0; 16] });
+            session: hex(&th[..8]), seq: 0, hi: None, bits: [0; 16], ini: self.ini });
         self.wipe();
     }
-    fn wipe(&mut self) { self.x = None; self.prk.zeroize(); self.hs_a.zeroize(); self.hs_b.zeroize() }
+    fn wipe(&mut self) { self.x = None; self.t1 = None; self.t2 = None; self.prk.zeroize(); self.hs_a.zeroize(); self.hs_b.zeroize() }
 }
 
 fn dh(x: &StaticSecret, peer_hex: &str) -> Result<[u8; 32]> {

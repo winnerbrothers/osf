@@ -46,7 +46,7 @@ of the login for ProVerif, with a list of what they do not cover.
 
 Without an HSM, keys live in process memory. At the end of a meeting the library drops
 the planets and the keys, but Python, PHP and JavaScript cannot guarantee that memory is wiped. Rust
-wipes keys when they are dropped. Browsers hold saved keys as non-extractable WebCrypto keys: page scripts can use them
+and C wipe keys and planets when they are dropped; copies made while computing may remain. Browsers hold saved keys as non-extractable WebCrypto keys: page scripts can use them
 but not read them, so a script injection can act as the user while the page is open.
 
 ## Status

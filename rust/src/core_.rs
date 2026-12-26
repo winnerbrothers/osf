@@ -23,7 +23,7 @@ pub type Rng<'a> = &'a mut dyn FnMut(&mut [u8]);
 #[repr(i32)]
 pub enum Error {
     Malformed = -10, InvalidKey = -11, Forged = -12, Expired = -13, Stale = -14, Replay = -15,
-    Identity = -16, Prediction = -17, Relay = -18, Dead = -19, Usage = -20,
+    Identity = -16, Prediction = -17, Relay = -18, Dead = -19, Usage = -20, NotAllowed = -21,
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{self:?}") }

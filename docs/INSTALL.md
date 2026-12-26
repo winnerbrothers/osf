@@ -78,7 +78,8 @@ Standard library only. Usage: [go/README.md](../go/README.md).
 
 ```toml
 [dependencies]
-osf-core = { git = "https://github.com/winnerbrothers/osf", tag = "v0.3.2" }
+osf-core = { git = "https://github.com/winnerbrothers/osf", branch = "main" }     # main, with Meeting
+# osf-core = { git = "https://github.com/winnerbrothers/osf", tag = "v0.3.2" }      # the published version
 ```
 
 Without the default `std` feature the crate is `no_std` + `alloc`; you supply the clock and the random generator.
@@ -87,9 +88,10 @@ CI compiles it for `thumbv7em-none-eabihf` (Cortex-M4F). It has not been run on 
 ## C and C++
 
 ```bash
-git clone -b v0.3.2 https://github.com/winnerbrothers/osf && cd osf/rust
+git clone https://github.com/winnerbrothers/osf && cd osf/rust      # main; published version: git clone -b v0.3.2 ...
 cargo build --release                             # target/release/libosf_core.a and .so / .dll
 cc ../examples/c/hello.c target/release/libosf_core.a -lpthread -ldl -lm -o hello && ./hello
+cc ../examples/c/meeting.c target/release/libosf_core.a -lpthread -ldl -lm -o meeting && ./meeting      # main
 ```
 
 Header: `rust/include/osf.h`.
