@@ -21,9 +21,17 @@ using System.Text.Json.Nodes;
 using PlanetOsf;
 
 Console.OutputEncoding = new UTF8Encoding(false);
-if (args is ["login", ..]) return await LoginPeer(args);
-if (args.Length == 4) return args[0] is "request" or "admit" ? MeetingPeer(args) : Peer(args);
-if (args.Length == 1) { Console.Write(args[0].StartsWith('[') ? Call(args[0]) : Fuzz(args[0])); return 0; }
+if (args.Length > 0)
+{
+    try
+    {
+        if (args is ["login", ..]) return await LoginPeer(args);
+        if (args.Length == 4) return args[0] is "request" or "admit" ? MeetingPeer(args) : Peer(args);
+        Console.Write(args[0].StartsWith('[') ? Call(args[0]) : Fuzz(args[0]));
+        return 0;
+    }
+    catch (OsfError e) { Console.Error.WriteLine(e); return 1; }      // a refusal; an unhandled exception would leave a memory dump
+}
 
 int n = 0, fail = 0;
 void Ok(bool good, string what) { Interlocked.Increment(ref n); if (!good) { Interlocked.Increment(ref fail); Console.WriteLine("FAIL " + what); } }
