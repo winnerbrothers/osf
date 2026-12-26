@@ -9,6 +9,7 @@ Formats are unchanged. Two checks are stricter: the names that `enroll` accepts,
 - `StoragePlanet`, `Visitor`, `Space` (Python, JavaScript): data with a limited life and a set capacity. Section 11.
 - `LoginServer.meet`, `holds`, `session` (Python, PHP, JavaScript, Java, .NET, Go): login and other acts of a user as meetings. The example sites use
   them.
+- Example login sites for Node.js, Java, Go and C#, next to those for Python and PHP. `tools/test_sites.py` runs and attacks all six.
 - `formal/`: machine-checked models of the meeting and the login for ProVerif. `tools/compare.py`: one act by OSF, TLS 1.3 and Noise.
 - `Channel.close` now also forgets both planets, and a `Link` does not keep them after the handshake.
 - `enroll` (all six languages) refuses names that a login by meeting cannot use: `|`, line breaks, more than 128 characters.

@@ -115,6 +115,10 @@ JavaScript, Java, C#, Go, Rust, C 설치 방법은 [Installation](INSTALL.md)에
 |---|---|---|
 | Python | `python examples/python/web_login.py` | http://localhost:8421 |
 | PHP | `php -S localhost:8422 examples/php/web_login.php` | http://localhost:8422 |
+| Node.js | `node examples/node/web_login.mjs` | http://localhost:8423 |
+| Java | `javac -d build/java $(find java/src/main -name '*.java')`<br>`java -cp build/java examples/java/WebLogin.java` | http://localhost:8424 |
+| Go | `cd go && go run ./examples/weblogin` | http://localhost:8425 |
+| C# | `dotnet run --project examples/dotnet/WebLogin` | http://localhost:8426 |
 
 등록하면 키가 브라우저에 추출 불가 형식으로 저장됩니다. 이후 로그인할 때마다 브라우저와 서버가 새 행성을 하나씩 생성하여 상호인증하고, 세션을 발급한 뒤 폐기합니다. 기존 사이트에 적용할 때는 예제 파일을 수정하는 방법이 가장 빠릅니다.
 

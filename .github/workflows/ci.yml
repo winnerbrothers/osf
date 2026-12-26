@@ -116,6 +116,7 @@ jobs:
         with: { php-version: "8.3", extensions: "sodium, openssl" }
       - run: pip install cryptography
       - run: bash java/test.sh
+      - run: python tools/test_sites.py java
       - run: mvn -B -q -Dosf.out=$RUNNER_TEMP/osfjava -f java/pom.xml package
 
   dotnet:
@@ -132,6 +133,7 @@ jobs:
         with: { php-version: "8.3", extensions: "sodium, openssl" }
       - run: pip install cryptography
       - run: bash dotnet/tests/run.sh
+      - run: python tools/test_sites.py dotnet
       - run: dotnet pack dotnet/PlanetOsf.Link/PlanetOsf.Link.csproj -c Release --artifacts-path $RUNNER_TEMP/pack
 
   dotnet-windows:
@@ -159,6 +161,7 @@ jobs:
         with: { php-version: "8.3", extensions: "sodium, openssl" }
       - run: pip install cryptography
       - run: go vet ./...
+      - run: python ../tools/test_sites.py go
       - run: OSF_REQUIRE_INTEROP=1 go test -count=1 ./...
       - run: OSF_REQUIRE_INTEROP=1 go test -count=1 -race -short ./...
 
@@ -187,5 +190,6 @@ jobs:
       - run: pip install -e "./python[dev]"
       - run: LINES_EACH=40 bash tools/check.sh
       - run: python tools/test_docs.py
+      - run: python tools/test_sites.py python php node
       - run: python examples/python/drone_link.py
       - run: python tools/independence.py

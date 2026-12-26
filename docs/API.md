@@ -198,7 +198,7 @@ Each message is one HTTP request, so the server keeps the meeting between them: 
       out = await m.step(osf.fromHex(r.m))                     // refuses a server without this user's key
     }
 
-Complete sites: `examples/python/web_login.py`, `examples/php/web_login.php`. The browser needs X25519 in WebCrypto
+Complete sites in Python, PHP, Node.js, Java, Go and C#: see [Examples](../README.md#examples). The browser needs X25519 in WebCrypto
 (Chrome 133, Safari 17, Firefox 130 or later).
 
 ## Login with the registered planet

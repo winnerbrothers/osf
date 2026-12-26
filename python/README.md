@@ -150,6 +150,10 @@ and Go run the same known answers, links and damaged inputs against Python, PHP 
 |---|---|
 | Login website in Python | `python examples/python/web_login.py` → http://localhost:8421 |
 | The same in PHP | `php -S localhost:8422 examples/php/web_login.php` → http://localhost:8422 |
+| in Node.js | `node examples/node/web_login.mjs` → http://localhost:8423 |
+| in Java | `javac -d build/java $(find java/src/main -name '*.java') && java -cp build/java examples/java/WebLogin.java` → http://localhost:8424 |
+| in Go | `cd go && go run ./examples/weblogin` → http://localhost:8425 |
+| in C# | `dotnet run --project examples/dotnet/WebLogin` → http://localhost:8426 |
 | Drone link with loss, attacker and jamming over UDP | `python examples/python/drone_link.py` |
 | C | [examples/c/hello.c](https://github.com/winnerbrothers/osf/blob/main/examples/c/hello.c) |
 
