@@ -71,7 +71,7 @@ internal static class Readme
             var reply = planet.Answer(owner, visitor.Ask(et, i));   // one message each way for every MiB
             byte[] data = visitor.Read(et, i, reply);
         }
-        planet.End();                                               // or 8 hours later: no copy can be decrypted any more
+        planet.End();                                               // or 8 hours later: no more keys are given out
         Console.WriteLine(planet.Alive);                            // False
         // end
     }

@@ -158,6 +158,12 @@ export class StoragePlanet {
   static load(key: string | Key, text: string): Promise<StoragePlanet>
   end(): void
 }
+export class Space {
+  constructor(capacity: number)
+  readonly capacity: number
+  readonly free: number
+  create(size: number, lifeMs: number, recipient: string): StoragePlanet
+}
 export class Visitor {
   static open(file: Blob): Promise<Visitor>
   readonly id: Uint8Array

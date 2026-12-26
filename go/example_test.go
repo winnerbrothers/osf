@@ -147,7 +147,7 @@ func ExampleStoragePlanet() {
 		data, err = visitor.Read(et, i, reply)
 		seen = append(seen, data...)
 	}
-	planet.End() // or 8 hours later: no copy can be decrypted any more
+	planet.End() // or 8 hours later: no more keys are given out
 	fmt.Println(bytes.Equal(seen, film), err, planet.Alive())
 	// Output: true <nil> false
 }

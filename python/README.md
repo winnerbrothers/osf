@@ -51,7 +51,7 @@ turned on by the next attempt and is destroyed when the act ends.
 |---|---|---|
 | **One act between two parties, with two planets made for it** | `Meeting` | six messages in the order of claim 9 of WO 2025/127469 A1 (in the author's opinion), X25519, AES-256-GCM |
 | Login without passwords; the server proves itself too | `LoginServer.meet` with `Meeting`, or `LoginServer` with `LoginClient` | `Meeting`, or a challenge–response with the registered planet |
-| Data with a limited life and a set capacity | `StoragePlanet` `Visitor` `Space` | `Meeting`, AES-256-GCM |
+| Data with a limited life and a set capacity | `StoragePlanet` `Visitor` `Space` (`Space` not in Rust and C) | `Meeting`, AES-256-GCM |
 | Longer-lived channel between two devices (one hour unless set otherwise) | `Link` | the same six messages |
 | Authenticated commands for drones and vehicles; notice jamming and attacks | `osf.defense` | `Link` |
 | Encrypt text, data, files | `encrypt` `decrypt` `encrypt_file` | AES-256-GCM |

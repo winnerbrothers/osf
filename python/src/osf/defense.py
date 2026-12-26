@@ -52,7 +52,11 @@ class LinkStatus:
 
 
 class CommandLink:
-    """Commands and heartbeats over an established :class:`osf.link.Channel`."""
+    """Commands and heartbeats over an established :class:`osf.link.Channel`.
+
+    An attacker on the way can see which frames are commands and drop only those; `status` then still says "ok". The sender must
+    not take a command for received until the other side has answered it.
+    """
 
     def __init__(self, channel: Channel, *, beat_ms: int = 200, lost_after_ms: int = 1500,
                  on_lost: str = "hold", attack_threshold: int = 5):
@@ -79,7 +83,10 @@ class CommandLink:
         self._good.append((self._last, int.from_bytes(frame[2:10], "big")))
         if kind != CMD:
             return Verdict(True, name="heartbeat")
-        name, args = json.loads(data)
+        try:
+            name, args = json.loads(data)
+        except (ValueError, TypeError, RecursionError):   # from a peer that has the key but is not a CommandLink
+            return Verdict(False, "malformed")
         return Verdict(True, name=name, args=args)
 
     def status(self) -> LinkStatus:
@@ -113,8 +120,10 @@ class ClockGuard:
         self._w, self._m = now_ms(), time.monotonic()
 
     def check(self, wall_ms: Optional[int] = None) -> bool:
-        """True if the clock behaved since the last check. Pass `wall_ms` to test an external source."""
+        """True if the clock behaved since the last good check. Use one guard for each source: pass `wall_ms` always or never."""
         w, m = now_ms() if wall_ms is None else wall_ms, time.monotonic()
         jump = (w - self._w) - (m - self._m) * 1000
-        self._w, self._m = w, m
-        return abs(jump) <= self.tolerance_ms
+        good = abs(jump) <= self.tolerance_ms
+        if good:                                             # a wrong clock stays wrong until it is right again
+            self._w, self._m = w, m
+        return good

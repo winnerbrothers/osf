@@ -88,7 +88,8 @@ byte[] frame = ground.channel().seal("turn left");          // lost or reordered
 byte[] order = drone.channel().open(frame);
 ```
 
-If a handshake message is lost, start again with a new `Link`. A peer in Python must use `suite="X25519"`.
+If a handshake message is lost, start again with a new `Link`. A peer in Python must use
+`suite="X25519"`, one in Go `Suite = osf.SuiteX25519`.
 
 ## Meeting
 
@@ -115,7 +116,7 @@ with `end()`, when the handshake fails or the act is not allowed, after 60 secon
 after one hour. To change the limits pass `new Meeting.Options().idleMs(...).activeMs(...)`; `Double.POSITIVE_INFINITY` switches the
 idle limit off. Once the planets have met, a forged, repeated or old message is refused and does not end the meeting. After
 the end every call that needs the planets throws `Rejected` with the reason "the planets are gone". A peer in Python must use
-`suite="X25519"`.
+`suite="X25519"`, one in Go `Suite = osf.SuiteX25519`.
 
 If the last message is lost, one side does not learn the result. Put an identifier in the data of an act that must not be
 carried out twice.
@@ -139,7 +140,7 @@ try (Visitor visitor = Visitor.open(packed)) {                // on ET's device
         byte[] data = visitor.read(et, i, reply);
     }
 }
-planet.end();                                                 // or 8 hours later: no copy can be decrypted any more
+planet.end();                                                 // or 8 hours later: no more keys are given out
 ```
 
 The owner must be reachable while the data is read. What the recipient has read before the end stays with the recipient.

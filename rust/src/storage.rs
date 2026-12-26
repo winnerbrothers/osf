@@ -45,7 +45,7 @@ const SAVED: &str = "storage-planet";
 /// let (at, len) = visitor.place(0);
 /// assert_eq!(visitor.read(&mut et, 0, &reply, &file[at as usize..][..len], now()).unwrap(), data);
 ///
-/// planet.end();                                                    // or 8 hours later: no copy can be decrypted any more
+/// planet.end();                                                    // or 8 hours later: no more keys are given out
 /// # }
 /// ```
 pub struct StoragePlanet { size: u64, life_ms: u64, born_ms: u64, recipient: String, id: [u8; 16], seed: Option<Zeroizing<[u8; 32]>>, pieces: u64, used: u64, full: bool, end_us: u64 }

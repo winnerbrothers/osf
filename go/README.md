@@ -109,7 +109,7 @@ data, err := drone.Channel().Open(frame)
 ```
 
 Check every error in a real program. The link uses X25519 with ML-KEM-768, like Python with a recent `cryptography`
-package. For a device that runs PHP, JavaScript, Rust or C, set `link.Suite = osf.SuiteX25519` before the first message.
+package. For a device that runs PHP, JavaScript, Java, .NET, Rust or C, or Python without ML-KEM, set `link.Suite = osf.SuiteX25519` before the first message.
 
 ## Meeting
 
@@ -179,7 +179,7 @@ for i := int64(0); i < visitor.Pieces() && err == nil; i++ {
 	data, err = visitor.Read(et, i, reply)
 	seen = append(seen, data...)
 }
-planet.End() // or 8 hours later: no copy can be decrypted any more
+planet.End() // or 8 hours later: no more keys are given out
 ```
 
 The owner must be reachable while the data is read. What the recipient has read before the end stays with the recipient.

@@ -4,7 +4,9 @@ Names are the same in every language apart from local style: Python `osf.new_key
 JavaScript `await osf.newKey()`, Rust `Key::generate`, C `osf_new_key`. Keys and results are plain ASCII text, so they fit
 in a database column, JSON or a URL.
 
-Whatever is refused raises an exception (`osf.Rejected`, `OSF\Rejected`, `Rejected`); `verify` returns false.
+Refused data raises `Rejected` (`OSF\Rejected` in PHP). A server that cannot prove itself raises `ServerNotAuthentic`, a key that is none
+`InvalidKey`. All of them are `OsfError` (PHP and Java: `OsfException`). Some functions answer instead of raising: `verify`, `holds` and
+`TxVerifier.accept` return false; `login`, `session` and `whoami` return `None` or null. Go returns errors, C negative numbers.
 
 The sections **Meeting**, **Storage planet** and **Login with two planets** describe the `main` branch; they are not in the
 published package 0.3.2 yet. See [Installation](INSTALL.md).
@@ -35,7 +37,7 @@ assert not door.alive and not phone.alive                      # both planets ar
 | `Meeting.request(key, me, peer, act, data)` | the side that asks; an act has a name of 1 to 64 bytes |
 | `Meeting.accept(key, me, peer, allowed)` | the side that is asked; any other act ends the meeting |
 | `start()`, `step(message)` | the seven messages; they must arrive in order |
-| `ready`, `act`, `data` | the planets have met; what is asked for |
+| `ready`, `act`, `data` | the planets have met; what is asked for. On the side that is asked, `ready` also means that the act is allowed. The side that asks learns only from the first message it hears that its act was accepted; a refusal is not reported to it |
 | `say(data)`, `hear(message)` | work; lost or reordered messages do no harm |
 | `finish(data)` | last message; this side's planets are gone at once, the other's when it arrives |
 | `end()` | destroy the planets without telling the other side |
@@ -48,6 +50,10 @@ assert not door.alive and not phone.alive                      # both planets ar
 | `delta_ms` | 2000 | Oldest message accepted |
 | `max_rtt_ms` | none | Refuse a longer round trip, which limits how far away a relay can be |
 | `suite` | as for `Link` | `suite="X25519"` to meet a program in another language than Python or Go |
+
+The limits are checked at the next call, not by a timer: ask `alive` from time to time and drop meetings that nobody continues, because until
+then the planets stay in memory. The handshake must be finished within 30 seconds. `LoginServer.meet` uses `delta_ms` 5000 and the suite
+`X25519`; a session lasts 12 hours unless `LoginServer` is given another time.
 
 Once the planets have met, a forged, altered, repeated or late message raises `Rejected` and does not end the meeting. After the
 end every call raises `Rejected("the planets are gone")`. If the last message is lost, one side does not learn the result: put an
@@ -62,6 +68,8 @@ made while computing may remain.
 
 A PHP web server forgets everything between two requests. `$state = $m->freeze($master)` returns the encrypted meeting and
 `OSF\Meeting::thaw($master, $state)` continues it on the same server; `LoginServer::hold()` and `resume()` do this with your store.
+`hold($m, $ttlMs)` keeps it for 30 seconds unless you give another time. `resume()` works once: call `hold()` again after every step, and also
+after a `Rejected` once the planets have met, or the meeting is lost.
 
 ## Storage planet
 
@@ -101,9 +109,11 @@ assert not planet.alive
 | C | `osf_storage_new` `_head` `_pack` | `osf_meeting_accept` `osf_storage_answer` | `osf_visitor_open` `_meeting` `_ask` `_read` |
 
 `planet.save(key)` gives encrypted text for a file or a database, and `StoragePlanet.load(key, text)` reads it again, also in another
-language, until the life ends. A web site needs this, because the planet must outlive one request.
+language, until the life ends. A web site needs this, because the planet must outlive one request. `planet.end()` does not reach saved texts: to end the
+planet early, delete all of them too.
 
-- The owner's device must be reachable while the data is read, and its clock decides when the life is over.
+- The owner's device must be reachable while the data is read, and its clock decides when the life is over. A clock that shows a
+  time more than one second before the creation ends the planet for good.
 - What has been read before the end can be kept by the recipient. No software can call back what somebody has seen.
 
 ## Keys
@@ -339,7 +349,8 @@ assert bank.accept(user_key, tx, signed)
 assert not bank.accept(user_key, tx, signed)          # second use refused
 ```
 
-PHP `OSF\canonical_tx`, `OSF\TxVerifier`; JavaScript `signTx`, `TxVerifier`. The verifier holds the same key, so this suits
+PHP `osf_sign($key, OSF\canonical_tx($tx), 'tx')` and `new OSF\TxVerifier($store)`; JavaScript `signTx`, `TxVerifier`. A transaction is accepted for 60 seconds after signing
+unless you set another age. The verifier holds the same key, so this suits
 a bank and its customer, not a public ledger.
 
 ## First key between two devices
@@ -358,15 +369,19 @@ key = a.confirm()                                     # b.confirm() returns the 
 ```
 
 If nobody compares the digits, an attacker in the middle goes unnoticed. If they do, the attacker succeeds once in a
-million attempts.
+million attempts. Make a `Pairing` only when a person asks for it, never automatically for every incoming message, and show each attempt that
+did not finish: the attacker knows the digits of an attempt first and could otherwise break it off and try again until they match. An attempt
+ends after two minutes.
 
 ## Keys in hardware
 
     from osf.hsm import HsmKey
-    master = HsmKey.create("/usr/lib/softhsm/libsofthsm2.so", token="osf", pin="1234", label="login-master")
+    device = "/usr/lib/softhsm/libsofthsm2.so"
+    master = HsmKey.create(device, token="osf", pin="1234", label="login-master")     # once
+    master = HsmKey.find(device, token="osf", pin="1234", label="login-master")       # at every later start
     srv = osf.LoginServer(master, "users.db", site="https://example.com")
 
-`HsmKey.load(..., key=key)` imports an existing key. Tested with SoftHSM2; vendor devices have not been tested.
+`HsmKey.load(..., key=key)` imports an existing key. `create` and `load` refuse a label that exists. Tested with SoftHSM2; vendor devices have not been tested.
 
 ## Command line
 

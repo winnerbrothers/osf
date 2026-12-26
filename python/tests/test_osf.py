@@ -402,6 +402,8 @@ class TestDefense(unittest.TestCase):
         c = defense.ClockGuard()
         self.assertTrue(c.check())
         self.assertFalse(c.check(core.now_ms() + 5000))
+        self.assertFalse(c.check(core.now_ms() + 5000))          # still wrong
+        self.assertTrue(c.check())
 
 
 class TestCoinPairingHarness(unittest.TestCase):

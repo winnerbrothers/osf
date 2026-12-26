@@ -26,6 +26,13 @@ class TestHsm(unittest.TestCase):
         hard = HsmKey.load(LIB, "osf", "1234", "s" + n, soft)
         self.assertEqual(osf.tag(soft, 1, "n"), osf.tag(hard, 1, "n"))
         self.assertEqual(osf.decrypt(soft, osf.encrypt(hard, "x")), b"x")
+        for again in (lambda: HsmKey.create(LIB, "osf", "1234", "m" + n), lambda: HsmKey.load(LIB, "osf", "1234", "s" + n, soft)):
+            with self.assertRaisesRegex(osf.OsfError, "already"):
+                again()
+        with self.assertRaisesRegex(osf.OsfError, "PIN"):
+            HsmKey.find(LIB, "osf", "9999", "s" + n)
+        with self.assertRaises(KeyError):
+            HsmKey.find(LIB, "osf", "1234", "none" + n)
         self.assertEqual(HsmKey.find(LIB, "osf", "1234", "s" + n).fingerprint(), osf.Key.parse(soft).fingerprint())
 
 

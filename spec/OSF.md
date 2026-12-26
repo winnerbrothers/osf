@@ -175,7 +175,8 @@ conversation) each side makes one planet token. The two meet, the act is carried
     message 7      B → A   frame type 1:  u8(length of act) ‖ act (UTF-8, 1 to 64 bytes) ‖ data
 
 A holds a list of acts it allows. If message 7 has another type, is malformed or names an act that is not allowed, A ends the
-meeting. Otherwise both sides are ready and use these frames in either direction:
+meeting. B is ready when it has sent message 7, A when it has accepted it; a refusal is not reported to B, which learns from the first frame of A
+that the act was accepted. Both sides use these frames in either direction:
 
 | type | meaning |
 |---|---|
@@ -211,7 +212,8 @@ A planet with a size and a life that carries data. The owner keeps the planet; t
 
 `saved` (section 6) lets the owner store the planet between two runs of a program. Every copy has to be deleted to end the planet early.
 It is refused when its life is over. The life is checked by the wall clock and, while the planet is in memory, also by the monotonic
-clock, so that setting the clock back does not add to it. For a saved planet the owner's wall clock has to be right.
+clock, so that setting the clock back does not add to it. For a saved planet the owner's wall clock has to be right. A wall
+clock that shows a time more than 1 s before the creation ends the planet for good.
 
 Pieces are 1 MiB of plaintext; the last one is shorter or full, and empty data has one empty piece. `last` is one byte, 1 for the
 last piece. A planet is loaded once, so every `pk_i` encrypts one plaintext. An implementation that can store a planet must
@@ -225,7 +227,26 @@ an empty final frame. From then on no copy of the file can be decrypted, except 
 The end is enforced by the owner's device and clock, not by the recipient's: the owner must be reachable while the data is read.
 A recipient who has received a key can keep it, and can keep what it has read.
 
-## 12. What OSF does and does not protect
+## 12. Pairing — a first key between two devices
+
+A starts, B answers. Two people compare six digits. JSON arrays and objects are written without a fixed form; both sides hash the received
+bytes. `pkA` is the X25519 public key, with `X25519MLKEM768` followed by the ML-KEM-768 encapsulation key.
+
+    ra = JSON [suite, tA in ms, hex(32 random bytes), hex(pkA)]
+    m1 = {"commit": hex(SHA-256("osf pair commit" ‖ ra))}
+    m2 = rb = JSON [hex(32 random bytes), hex(pkB)]
+    m3 = ra                                                          B checks the commitment, the suite and the form
+    ss = X25519 [‖ ML-KEM shared secret],  ct = the ML-KEM ciphertext, empty with X25519
+    prk = HMAC(SHA-256("osf pair|" ‖ ra ‖ "|" ‖ rb ‖ "|" ‖ hex(ct)), ss)
+    m4 = hex(ct) ‖ "." ‖ hex(HMAC(prk, "osf pair check" ‖ 0x01))     A checks it
+    code = first 8 bytes of SHA-256("osf pair code|" ‖ ra ‖ "|" ‖ rb) mod 1,000,000, six digits
+    key = (t0 = tA, seed = HMAC(prk, "osf pair key" ‖ 0x01))         used only after both people have found the codes equal
+
+A is bound to `ra` before it sees `rb`, and B has sent `rb` before it sees `ra`, so an attacker in the middle has one chance in a million per
+attempt. The attacker can compute the code before it is shown and give up the attempt. Therefore a person must start every attempt, only one
+may be open, and unfinished attempts must be shown. The reference implementation ends an attempt after 120 s.
+
+## 13. What OSF does and does not protect
 
 Protects (given a secret seed): forgery, modification, replay, reflection, cross-protocol reuse, key-exchange
 substitution, and — for links — later decryption after the seed leaks (ephemeral keys erased).

@@ -784,6 +784,19 @@ export class StoragePlanet {
 }
 
 /** The recipient's side: reads a packed file, one meeting per viewing. */
+/** Storage one owner has. Planets take part of it and give it back when they end. */
+export class Space {
+  #planets = []
+  /** @param {number} capacity in bytes */
+  constructor(capacity) { if (!Number.isSafeInteger(capacity) || capacity < 0) throw new TypeError('capacity must be a whole number'); this.capacity = capacity }
+  get free() { this.#planets = this.#planets.filter(p => p.alive); return this.#planets.reduce((n, p) => n - p.size, this.capacity) }
+  create(size, lifeMs, recipient) {
+    const p = new StoragePlanet(size, lifeMs, recipient)
+    if (size > this.free) throw new OsfError('not enough space left')
+    this.#planets.push(p)
+    return p
+  }
+}
 export class Visitor {
   #f
   constructor(blob, id) { this.#f = blob; this.id = id; this.pieces = Math.max(1, Math.ceil((blob.size - 24) / (PIECE + 16))) }

@@ -10,7 +10,7 @@ We aim to answer within five working days. This policy does not authorise testin
 | Version | |
 |---|---|
 | `main` | supported |
-| 0.3.2 | supported. Known problem in Python: a deeply nested handshake or pairing message raises `RecursionError` instead of `Rejected`, before any key is checked. Catch `Exception` around `Link.step` and `Pairing.step`, or use `main` |
+| 0.3.2 | supported. Known problem in Python: a deeply nested handshake or pairing message raises `RecursionError` instead of `Rejected`, before any key is checked. Catch `Exception` around the steps of `Link` and `Pairing`, or use `main` |
 | 0.3.1 | same formats; update, see [CHANGELOG.md](CHANGELOG.md) |
 | 0.1.0 – 0.3.0 | **do not use**, see [CHANGELOG.md](CHANGELOG.md) for the defects |
 
@@ -24,6 +24,7 @@ We aim to answer within five working days. This policy does not authorise testin
 | `Meeting`: other acts stay closed when the keys of one leak | the planets and the one-time keys of every act are independent random values, forgotten at its end |
 | `StoragePlanet`: the file cannot be read after the end | the above, and that the owner's device forgets the seed and its clock is right |
 | `Link`, `Meeting`: recorded traffic stays secret after the key leaks | X25519, or with `X25519MLKEM768` at least one of X25519 and ML-KEM-768 |
+| `Pairing` | X25519 as above, SHA-256 is collision resistant, and two people compare the six digits of an attempt they started |
 | `lock_key` | the strength of the password (PBKDF2-HMAC-SHA-256, 600,000 rounds) |
 
 The planet rotation is an input to key derivation and adds no strength of its own. The argument is written out in the
@@ -35,7 +36,7 @@ of the login for ProVerif, with a list of what they do not cover.
 1. **A stolen registered key or a compromised device.** Both sides hold the same registered key. A thief can start new meetings
    under that name until the key is replaced.
 2. **Relay inside the time window.** Genuine frames forwarded unchanged are accepted. `max_rtt_ms` narrows this.
-3. **Jamming and traffic blocking.** Noticed, not prevented.
+3. **Jamming and traffic blocking.** Silence is noticed, not prevented. A single blocked command is noticed only if the program expects an answer to it.
 4. **Traffic analysis.** Times, sizes and, in handshakes, device ids are visible.
 5. **Disputes.** Either key holder could have produced a `sign` token.
 6. **Request floods.** Limit rates in front of `LoginServer.challenge`, `LoginServer.meet`, `Meeting.accept` and `Link.accept`.

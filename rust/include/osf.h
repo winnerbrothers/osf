@@ -54,7 +54,8 @@ osf_file *osf_file_decrypt(const char *key, const uint8_t head[OSF_FILE_HEAD]); 
 int64_t osf_file_chunk(osf_file *f, const uint8_t *data, size_t len, int32_t last, uint8_t *out, size_t cap);
 void osf_file_free(osf_file *f);
 
-/* Device link, suite X25519. One thread at a time per link. max_rtt_ms = 0: no limit. NULL on bad arguments. */
+/* Device link, suite X25519. One thread at a time per link. max_rtt_ms = 0: no limit; delta_ms and active_ms must be
+ * given (usual: 2000 and 3600000). NULL on bad arguments. */
 typedef struct osf_link osf_link;
 osf_link *osf_link_new(int32_t connect, const char *key, const char *me, const char *peer, uint64_t delta_ms, uint64_t active_ms, uint64_t max_rtt_ms);
 int64_t osf_link_hello(osf_link *l, uint8_t *out, size_t cap);                                  /* connecting side starts */
@@ -65,7 +66,9 @@ int64_t osf_link_open(osf_link *l, const uint8_t *frame, size_t len, uint8_t *ty
 void osf_link_free(osf_link *l);
 /*
  * Meeting: two planets made for one act, gone when the act is done. Messages of start and step go back and forth until step returns 0;
- * then osf_meeting_ready is 1 on both sides. `act` has 1 to 64 bytes. idle_ms = 0: no limit. NULL on bad arguments.
+ * then osf_meeting_ready is 1 on both sides. `act` has 1 to 64 bytes. NULL on bad arguments.
+ * There are no defaults; usual are delta_ms 2000, active_ms 3600000, idle_ms 60000. max_rtt_ms = 0 and idle_ms = 0: no limit. 0 for delta_ms
+ * or active_ms is not "no limit": the meeting would end at once.
  * Buffers: OSF_MEETING_SIZE(len) for start and step on the requesting side, OSF_MSG_MAX on the accepting side.
  */
 typedef struct osf_meeting osf_meeting;
@@ -75,7 +78,8 @@ osf_meeting *osf_meeting_accept(const char *key, const char *me, const char *pee
                                 uint64_t delta_ms, uint64_t active_ms, uint64_t max_rtt_ms, uint64_t idle_ms);
 int64_t osf_meeting_start(osf_meeting *m, uint8_t *out, size_t cap);                                 /* requesting side starts */
 int64_t osf_meeting_step(osf_meeting *m, const uint8_t *msg, size_t len, uint8_t *out, size_t cap);  /* 0: nothing to send */
-int32_t osf_meeting_ready(osf_meeting *m);                 /* 1: the peer is proved and the act allowed; it can be carried out */
+int32_t osf_meeting_ready(osf_meeting *m);                 /* 1: the peer is proved. Accepting side: the act is allowed, carry it out.
+                                                              Requesting side: the first message it hears shows that the act was accepted */
 int32_t osf_meeting_alive(osf_meeting *m);                 /* 0: the handshake is not complete yet, or the planets are gone. Checks the idle and the active time */
 int64_t osf_meeting_act(osf_meeting *m, char *out, size_t cap);
 int64_t osf_meeting_data(osf_meeting *m, uint8_t *out, size_t cap);        /* never longer than the message of the last step */

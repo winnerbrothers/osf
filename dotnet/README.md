@@ -99,7 +99,8 @@ Console.WriteLine(ground.Channel!.OpenText(frame));         // battery 80%
 
 On real devices, send each message over your network and give what arrives to `Step`, until `Channel` is set. If `Step`
 throws, start again with a new `Link`. Lost or reordered frames do no harm; a repeated frame throws `Rejected`.
-A Python peer must choose `suite="X25519"`.
+A Python peer must choose `suite="X25519"`,
+a Go peer `Suite = osf.SuiteX25519`.
 
 ## Meeting
 
@@ -124,7 +125,8 @@ allowed ends it at once. After the handshake, a forged, repeated or late message
 meeting has ended, `Say`, `Hear` and `Finish` throw `Rejected` with the reason `the planets are gone`.
 
 If the last message is lost, one side does not learn the result. Put an identifier in the data of an act that must not be carried
-out twice. A Python peer must choose `suite="X25519"`.
+out twice. A Python peer must choose `suite="X25519"`,
+a Go peer `Suite = osf.SuiteX25519`.
 
 ## Storage planet
 
@@ -146,7 +148,7 @@ for (var i = 0; i < visitor.Pieces; i++)
     var reply = planet.Answer(owner, visitor.Ask(et, i));   // one message each way for every MiB
     byte[] data = visitor.Read(et, i, reply);
 }
-planet.End();                                               // or 8 hours later: no copy can be decrypted any more
+planet.End();                                               // or 8 hours later: no more keys are given out
 Console.WriteLine(planet.Alive);                            // False
 ```
 

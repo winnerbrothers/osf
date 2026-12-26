@@ -1,5 +1,6 @@
 """The command line, and refusals that the other tests do not reach."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -69,6 +70,21 @@ class TestCommandLine(unittest.TestCase):
         code, out, err = run("sign", p("key"), p("plain"), password=["한라산"])
         self.assertEqual((code, out), (1, ""))
         self.assertIn("password", err)
+
+    def test_output_is_not_the_key(self):
+        with tempfile.TemporaryDirectory() as d:
+            key, src = os.path.join(d, "k"), os.path.join(d, "s")
+            self.assertEqual(run("keygen", key)[0], 0)
+            with open(src, "wb") as f:
+                f.write(b"x")
+            with open(key, "rb") as f:
+                before = f.read()
+            for what in ("encrypt", "decrypt"):
+                code, _, err = run(what, key, src, os.path.join(d, ".", "k"))
+                self.assertNotEqual(code, 0)
+                self.assertIn("key file", err)
+            with open(key, "rb") as f:
+                self.assertEqual(f.read(), before)
 
     def test_wrong_files_give_a_message(self):
         p = self.p
@@ -143,7 +159,17 @@ class TestRefusals(unittest.TestCase):
             self.assertFalse(s.alive or s.ready)
 
     def test_pairing(self):
-        self.refused(lambda: Pairing("c"), error=ValueError)
+        self.refused(lambda: Pairing("c"), lambda: Pairing("a", suite="X25519MLKEM"), error=ValueError)
+        for ra in ('{"X25519":0,"t":0,"r":0,"%s":0}' % ("09" * 32), '["X25519",0.5,"r","%s"]' % ("09" * 32), '["X25519",-1,"r","%s"]' % ("09" * 32),
+                   '["X25519",true,"r","%s"]' % ("09" * 32), '["X25519",0,"r",5]'):           # committed, then revealed
+            b = Pairing("b", suite=CLASSIC)
+            b.reply(json.dumps({"commit": hashlib.sha256(b"osf pair commit" + ra.encode()).hexdigest()}).encode())
+            self.refused(lambda: b.finish(ra.encode()))
+        a, b = Pairing("a", suite=CLASSIC), Pairing("b", suite=CLASSIC)
+        m = b.reply(a.start())
+        a._end = 0
+        with self.assertRaisesRegex(Rejected, "too long"):
+            a.reveal(m)
         self.refused(lambda: Pairing("b").start(), lambda: Pairing("a").reply(b"{}"), error=OsfError)
         junk = [b"", b"\xff", b"{}", b"[]", b"1", b"null", b'"x"', b"[" * 5000, b'["x"]', b'["x","zz"]', b'["x","' + b"00" * 32 + b'"]', "가.나".encode(), b"a.b.c", b"."]
         for j in junk + [b'{"commit":1}', b'{"commit":null}', '{"commit":"가"}'.encode()]:
@@ -158,7 +184,8 @@ class TestRefusals(unittest.TestCase):
                     self.fail((j, step))
                 except (Rejected, OsfError) as e:
                     self.assertNotIsInstance(e, AssertionError)
-        a, b = Pairing("a", suite=CLASSIC), Pairing("b", suite="other")
+        a, b = Pairing("a", suite=CLASSIC), Pairing("b", suite=CLASSIC)
+        b.suite = link.HYBRID
         with self.assertRaisesRegex(Rejected, "suite"):
             b.finish(a.reveal(b.reply(a.start())))
 

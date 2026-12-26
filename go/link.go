@@ -24,7 +24,7 @@ import (
 
 // Suites for [Link]. Both devices must use the same one; a different one is refused, so it cannot be downgraded.
 const (
-	SuiteX25519 = "X25519"         // for peers in PHP, JavaScript, Rust and C
+	SuiteX25519 = "X25519"         // for peers in PHP, JavaScript, Java, .NET, Rust and C
 	SuiteHybrid = "X25519MLKEM768" // X25519 and ML-KEM-768, for peers in Go and Python
 )
 

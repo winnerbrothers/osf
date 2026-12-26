@@ -167,6 +167,8 @@ for (let at = 1; at <= 7; at++) {                          // end() while step()
   const t = new osf.StoragePlanet(3, 1000, 'ET'), mono = performance.now.bind(performance); performance.now = () => mono() + 1000; ok(!t.alive, 'the clock was set back during its life'); performance.now = mono
   for (const a of [[-1, 1, 'ET'], [1.5, 1, 'ET'], [1, 0.5, 'ET'], [1, Infinity, 'ET'], [1, 1, ''], [1, 1, 'a|b'], [1, 1]]) { let ok2 = false; try { new osf.StoragePlanet(...a) } catch (e) { ok2 = e instanceof TypeError } ok(ok2, 'bad planet ' + a) }
   ok(Math.round(new osf.StoragePlanet(1e14, 1, 'ET').radius) === 28794, 'radius')
+  const sp = new osf.Space(100), one = sp.create(60, 60_000, 'ET'); ok(sp.free === 40 && sp.capacity === 100 && await refused(() => sp.create(41, 1000, 'ET')), 'space')
+  one.end(); ok(sp.free === 100, 'space given back'); for (const c of [-1, 1.5, '1', undefined]) { let t = false; try { new osf.Space(c) } catch (e) { t = e instanceof TypeError } ok(t, 'bad space ' + c) }
   const e = new osf.StoragePlanet(0, 1000, 'ET'), er = await visit(await e.pack(new Uint8Array(0)), 'ET', k, e); ok((await er(0)).length === 0, 'empty')
 }
 // ---- removing a user, ending a planet early ----

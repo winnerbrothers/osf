@@ -49,6 +49,8 @@ def main(argv=None) -> int:
             with os.fdopen(os.open(a.file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as f:
                 f.write(k + "\n")
             print(f"Key written to {a.file}. Anyone who has this file has your access: keep it private and back it up.")
+        elif a.cmd in ("encrypt", "decrypt") and os.path.exists(a.dst) and os.path.samefile(a.dst, a.key):
+            raise osf.OsfError("the output would replace the key file")
         elif a.cmd == "encrypt":
             osf.encrypt_file(_key(a.key), a.src, a.dst)
         elif a.cmd == "decrypt":

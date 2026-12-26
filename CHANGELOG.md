@@ -19,6 +19,10 @@ Formats are unchanged. Two checks are stricter: the names that `enroll` accepts,
 - The example sites end the old session on a new login, set `Secure` from the configured address, close slow connections and limit open meetings.
   The PHP example no longer takes a directory in `/tmp` that belongs to somebody else; the Python example refused no negative length (both also
   in 0.3.2). `FileStore` (PHP) refuses a directory that everybody can write to.
+- Found by an independent review of the parts that exist only in Python (all also in 0.3.2): `Pairing.finish` raised `KeyError` for a hostile
+  message; a pairing has a time limit now, and the documentation says why it must be started by a person; `HsmKey.create` refuses a label
+  that exists, and a PIN is checked although the session is open; `osf encrypt` refuses to replace the key file; `ClockGuard` keeps reporting
+  a clock that stays wrong. The specification describes pairing (section 12).
 - `formal/`: machine-checked models of the meeting and the login for ProVerif. `tools/compare.py`: one act by OSF, TLS 1.3 and Noise.
 - `Channel.close` now also forgets both planets, and a `Link` does not keep them after the handshake.
 - `enroll` (all six languages) refuses names that a login by meeting cannot use: `|`, line breaks, more than 128 characters.

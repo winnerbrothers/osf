@@ -10,7 +10,10 @@
 
 Commit-then-reveal X25519 (+ ML-KEM-768) with a short code both people compare (as Bluetooth
 numeric comparison or ZRTP do). An active attacker without luck of 1 in 1,000,000 is detected,
-PROVIDED the two people really compare the 6 digits over a channel the attacker cannot fake.
+PROVIDED the two people really compare the 6 digits over a channel the attacker cannot fake, and every attempt is started by them.
+An attacker in the middle learns the code of an attempt before the people see it and can break the attempt off. A device that
+answered one attempt after the other by itself would give the attacker as many tries as needed: make a `Pairing` only when a
+person asks for it, one at a time, and show the person every attempt that does not finish.
 
     a, b = Pairing("a"), Pairing("b")
     m1 = a.start(); m2 = b.reply(m1); m3 = a.reveal(m2); m4 = b.finish(m3); a.complete(m4)
@@ -22,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 
@@ -32,18 +36,28 @@ if HAVE_MLKEM:
     from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM768PublicKey
 
 
+PAIRING_S = 120                                          # the whole exchange must be done within this time
+
+
 class Pairing:
     """Role "a" starts. B sends its fresh values before A reveals, so neither side can steer the code."""
 
     def __init__(self, role: str, *, suite: str = HYBRID if HAVE_MLKEM else CLASSIC):
         if role not in ("a", "b"):
             raise ValueError("role is 'a' or 'b'")
+        if suite not in (CLASSIC, HYBRID):
+            raise ValueError("unknown suite")
+        if suite == HYBRID and not HAVE_MLKEM:
+            raise OsfError("ML-KEM needs a newer `cryptography` package")
         self.role, self.suite, self._x, self._st = role, suite, X25519PrivateKey.generate(), 0
-        self.code = None
+        self.code, self._end = None, time.monotonic() + PAIRING_S
 
     def _need(self, role, st):
         if self.role != role or self._st != st:
             raise OsfError("wrong step order")
+        if time.monotonic() > self._end:
+            self._st = -1
+            raise Rejected("the pairing took too long")
 
     def start(self) -> bytes:
         self._need("a", 0)
@@ -82,7 +96,10 @@ class Pairing:
             self._ra = m3.decode()
             if not ct_equal(self._commit, hashlib.sha256(b"osf pair commit" + m3).hexdigest()):
                 raise Rejected("commitment does not match")
-            suite, _t, _r, pk = json.loads(self._ra)
+            suite, t, _r, pk = ra = json.loads(self._ra)
+            if type(ra) is not list or type(t) is not int:
+                raise ValueError
+            parse_t(str(t))
             pk = bytes.fromhex(pk)
             if suite != self.suite:
                 raise Rejected("different suite")
