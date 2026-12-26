@@ -1,6 +1,6 @@
 # OSF specification
 
-Describes package 0.3.1.
+Describes package 0.3.1 and later.
 
 OSF is a protocol over approved, standard algorithms: HMAC-SHA-256 (FIPS 198-1), SHA-256 (FIPS 180-4),
 HKDF (RFC 5869), AES-256-GCM (SP 800-38D), X25519 (RFC 7748) and, optionally, ML-KEM-768 (FIPS 203).
@@ -8,7 +8,7 @@ It introduces **no new cryptographic primitive** and this library is **not a val
 
 ## 0. What changed from packages 0.1.0 to 0.3.0
 
-| 0.1.0 to 0.3.0 | 0.3.1 |
+| 0.1.0 to 0.3.0 | 0.3.1 and later |
 |---|---|
 | State computed in floating point (quaternion). `sin`/`cos` differ in the last bit between platforms: we measured 3 mismatches in 20,000 tags (0.015 %) between Windows and Linux builds, i.e. rare false rejects. | Integer arithmetic modulo 2^64. No floating point in any interoperable step. |
 | Key strength limited by the state's min-entropy (≈159 bits, conditional estimate). | 256-bit uniform seed. Bound follows from the PRF property of HMAC-SHA-256 with a uniform key. |

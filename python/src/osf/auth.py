@@ -67,12 +67,22 @@ class LoginServer:
     def is_enrolled(self, user: str) -> bool:
         return self.store.get("user", _uid(user)) is not None
 
+    def replace_key(self, user: str, key: Optional[KeyLike] = None) -> str:
+        """Give an existing user a new key in one step and end all sessions. Returns the new key.
+        Ask the user for a login with the old key first; a session alone should not be enough."""
+        text = as_key(key).text() if key is not None else new_key()
+        if not self.is_enrolled(user):
+            raise OsfError("no such user")
+        self.store.put("user", _uid(user), box.encrypt(self._m, text, aad="user|" + user))
+        self.logout_everywhere(user)
+        return text
+
     def remove(self, user: str) -> None:
         self.store.delete("user", _uid(user))
         self.logout_everywhere(user)
 
-    def _user_key(self, user: str) -> Optional[Key]:
-        rec = self.store.get("user", _uid(user))
+    def _user_key(self, user: str, rec: Optional[str] = None) -> Optional[Key]:
+        rec = rec or self.store.get("user", _uid(user))
         return Key.parse(box.decrypt_text(self._m, rec, aad="user|" + user)) if rec else None
 
     # -- login -------------------------------------------------------------
@@ -102,12 +112,17 @@ class LoginServer:
         if rec is None:
             return None
         user, cn, sn, ts = json.loads(rec)
-        key = self._user_key(user)
+        enrolled = self.store.get("user", _uid(user))
+        key = self._user_key(user, enrolled) if enrolled else None
         if key is None or t < ts or not -1000 <= now_ms() - t <= self.delta_ms:
             return None
         if not verify_tag(key, t, cn, tg, "login-c", f"{_uid(user)}|{id_}|{sn}|{self.site}"):
             return None
-        return self._open_session(user)
+        token = self._open_session(user)
+        if self.store.get("user", _uid(user)) != enrolled:   # key replaced or user removed meanwhile
+            self.logout(token)
+            return None
+        return token
 
     # -- sessions ----------------------------------------------------------
     def _open_session(self, user: str) -> str:

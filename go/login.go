@@ -321,6 +321,23 @@ func (s *LoginServer) IsEnrolled(user string) (bool, error) {
 	return ok, err
 }
 
+// ReplaceKey gives an existing user a new key in one step and ends all of the user's sessions. Ask for a login with the
+// old key first; a session alone should not be enough. An unknown user gives a [Rejected] error.
+func (s *LoginServer) ReplaceKey(user string, key *Key) error {
+	ok, err := s.IsEnrolled(user)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return &Rejected{"no such user"}
+	}
+	if err := s.store.Put("user", shaHex(user), EncryptAAD(s.master, []byte(key.Text()), "user|"+user), 0, ""); err != nil {
+		return err
+	}
+	_, err = s.LogoutEverywhere(user)
+	return err
+}
+
 // Remove deletes a user and ends all of the user's sessions.
 func (s *LoginServer) Remove(user string) error {
 	_, e1 := s.store.Delete("user", shaHex(user))
@@ -334,6 +351,10 @@ func (s *LoginServer) userKey(user string) (*Key, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
+	return s.openKey(user, rec)
+}
+
+func (s *LoginServer) openKey(user, rec string) (*Key, error) {
 	text, err := DecryptAAD(s.master, rec, "user|"+user)
 	if err != nil {
 		return nil, err
@@ -387,14 +408,19 @@ func (s *LoginServer) Login(a LoginAnswer) (session string, err error) {
 	if err := json.Unmarshal([]byte(rec), &[]any{&user, &cn, &sn, &ts}); err != nil {
 		return "", err
 	}
-	key, err := s.userKey(user)
+	u := shaHex(user)
+	enrolled, ok, err := s.store.Get("user", u)
 	if err != nil {
 		return "", err
 	}
-	if key == nil || a.Time < ts {
+	if !ok || a.Time < ts {
 		return "", errLogin
 	}
-	u, age := shaHex(user), nowMs()-a.Time
+	key, err := s.openKey(user, enrolled)
+	if err != nil {
+		return "", err
+	}
+	age := nowMs() - a.Time
 	if age < -1000 || age > s.Delta.Milliseconds() ||
 		!VerifyTag(key, a.Time, cn, a.Tag, "login-c", u+"|"+a.ID+"|"+sn+"|"+s.Site) {
 		return "", errLogin
@@ -402,6 +428,10 @@ func (s *LoginServer) Login(a LoginAnswer) (session string, err error) {
 	token := hex.EncodeToString(random(32)) // only its hash is stored
 	if err := s.store.Put("sess", shaHex(token), user, s.SessionTTL, u); err != nil {
 		return "", err
+	}
+	if now, ok, err := s.store.Get("user", u); err != nil || !ok || now != enrolled { // key replaced or user removed meanwhile
+		_, e := s.Logout(token)
+		return "", errors.Join(errLogin, err, e)
 	}
 	return token, nil
 }

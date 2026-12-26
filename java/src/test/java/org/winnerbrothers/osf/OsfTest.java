@@ -329,6 +329,33 @@ public class OsfTest {
         ok(srv.logoutEverywhere(user) == 1 && srv.whoami(tok) == null, "logout everywhere");
         srv.remove(user);
         ok(!srv.isEnrolled(user), "remove");
+        replaceKey();
+    }
+
+    /** New key in one step; a login with the old key that is under way at that moment must not leave a session. */
+    static void replaceKey() throws Exception {
+        LoginServer[] srv = new LoginServer[1];
+        String[] during = new String[2];                     // {user to give a new key while a session is stored, stored session id}
+        Store real = Store.inMemory();
+        Store hook = (Store) java.lang.reflect.Proxy.newProxyInstance(OsfTest.class.getClassLoader(), new Class<?>[] {Store.class}, (p, m, a) -> {
+            if (m.getName().equals("put") && a[0].equals("sess") && during[0] != null) {
+                srv[0].replaceKey(during[0]);
+                during[1] = (String) a[1];
+            }
+            return m.invoke(real, a);
+        });
+        srv[0] = new LoginServer(Osf.newKey(), hook);
+        String k1 = srv[0].enroll("이순신");
+        LoginClient c1 = new LoginClient("이순신", k1);
+        String t1 = srv[0].login(c1.answer(srv[0].challenge(c1.start())));
+        String k2 = srv[0].replaceKey("이순신");
+        LoginClient c2 = new LoginClient("이순신", k2);
+        String t2 = srv[0].login(c2.answer(srv[0].challenge(c2.start())));
+        ok(srv[0].whoami(t1) == null && "이순신".equals(srv[0].whoami(t2)), "replaceKey");
+        refused(OsfException.ServerNotAuthentic.class, null, () -> c1.answer(srv[0].challenge(c1.start())), "old key after replaceKey");
+        try { srv[0].replaceKey("김좌진"); ok(false, "replaceKey needs a user"); } catch (IllegalArgumentException e) { ok(!srv[0].isEnrolled("김좌진"), "no user made"); }
+        during[0] = "이순신";
+        ok(srv[0].login(c2.answer(srv[0].challenge(c2.start()))) == null && during[1] != null && real.get("sess", during[1]) == null, "key replaced during a login");
     }
 
     static void http() throws Exception {

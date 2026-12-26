@@ -1,6 +1,6 @@
 [package]
 name = "osf-core"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 description = "OSF (Orbital State Function) for Rust, C and firmware: tags, encryption and device links."
 license-file = "../LICENSE"

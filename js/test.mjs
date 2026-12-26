@@ -44,6 +44,16 @@ ok((await new osf.LoginClient('이순신', bk).login('https://BANK.example:443/c
 ok(await refused(() => new osf.LoginClient('이순신', bk).login('https://evil.example/c', 'https://evil.example/l')), 'relay over HTTP'); globalThis.fetch = real
 for (const j of [null, 5, {}, { id: 1, time: 1 }, { id: 'q', time: 1, tag: [] }]) ok(await srv.login(j) === null, 'junk')
 ok(await srv.logoutEverywhere('이순신') === 1 && await srv.whoami(r1 ?? r2) === null, 'logout')
+{ // new key in one step; a login with the old key that is under way at that moment must not leave a session
+  const st = new osf.MemoryStore(), s = new osf.LoginServer(osf.newKey(), st), k1 = await s.enroll('이순신')
+  const go = async k => { const c = new osf.LoginClient('이순신', k), m = c.start(); return s.login(await c.answer(await s.challenge(m.user, m.nonce))) }
+  const t1 = await go(k1), k2 = await s.replaceKey('이순신'), t2 = await go(k2)
+  ok(await s.whoami(t1) === null && await s.whoami(t2) === '이순신' && await refused(() => go(k1)), 'replaceKey')
+  let unknown = false; try { await s.replaceKey('김좌진') } catch { unknown = true } ok(unknown && !await s.isEnrolled('김좌진'), 'replaceKey needs a user')
+  const put = st.put.bind(st); let id = null
+  st.put = async (kind, i, ...r) => { if (kind === 'sess') { await s.replaceKey('이순신'); id = i } return put(kind, i, ...r) }
+  ok(await go(k2) === null && id && await st.get('sess', id) === null, 'key replaced during a login')
+}
 const tv = new osf.TxVerifier(), tx = await osf.signTx(uk, { to: '김좌진', amount: 5 })
 ok(await tv.accept(uk, { amount: 5, to: '김좌진' }, tx) && !await tv.accept(uk, { amount: 5, to: '김좌진' }, tx), 'tx once')
 

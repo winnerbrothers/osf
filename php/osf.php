@@ -465,15 +465,26 @@ final class LoginServer
 
     public function isEnrolled(string $user): bool { return $this->store->get('user', uid($user)) !== null; }
 
+    /** Give an existing user a new key in one step and end all sessions. Returns the new key.
+     *  Ask for a login with the old key first; a session alone should not be enough. */
+    public function replaceKey(string $user, #[\SensitiveParameter] Key|string|null $key = null): string
+    {
+        $text = Key::of($key ?? Key::new())->text();
+        if (!$this->isEnrolled($user)) throw new \InvalidArgumentException('no such user');
+        $this->store->put('user', uid($user), encrypt($this->m, $text, 'user|' . $user));
+        $this->logoutEverywhere($user);
+        return $text;
+    }
+
     public function remove(string $user): void
     {
         $this->store->delete('user', uid($user));
         $this->logoutEverywhere($user);
     }
 
-    private function userKey(string $user): ?Key
+    private function userKey(string $user, ?string $rec = null): ?Key
     {
-        $rec = $this->store->get('user', uid($user));
+        $rec ??= $this->store->get('user', uid($user));
         return $rec === null ? null : Key::parse(decrypt($this->m, $rec, 'user|' . $user));
     }
 
@@ -495,12 +506,17 @@ final class LoginServer
         $rec = $this->store->take('chal', $answer['id']);        // single use, consumed even on failure
         if ($rec === null) return null;
         [$user, $cn, $sn, $ts] = json_decode($rec, true);
-        $key = $this->userKey($user);
+        $enrolled = $this->store->get('user', uid($user));
+        $key = $enrolled === null ? null : $this->userKey($user, $enrolled);
         $age = now_ms() - $answer['time'];
         if ($key === null || $answer['time'] < $ts || $age < -1000 || $age > $this->deltaMs) return null;
         if (!verify_tag($key, $answer['time'], $cn, $answer['tag'] ?? null, 'login-c', uid($user) . "|{$answer['id']}|{$sn}|{$this->site}")) return null;
         $token = bin2hex(random_bytes(32));                      // only its hash is stored
         $this->store->put('sess', uid($token), $user, $this->sessionTtlMs, uid($user));
+        if ($this->store->get('user', uid($user)) !== $enrolled) {   // key replaced or user removed meanwhile
+            $this->logout($token);
+            return null;
+        }
         return $token;
     }
 

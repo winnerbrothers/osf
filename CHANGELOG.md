@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2
+
+Tags and data formats are those of 0.3.1.
+
+- Login (all six languages): a login with the old key that was under way while the user was removed could store its session
+  after the old sessions had been ended. The server now checks the enrolment again after storing the session.
+- New `replace_key` / `replaceKey` / `ReplaceKeyAsync` / `ReplaceKey`: gives a user a new key in one step. Calling `remove`
+  and then `enroll` left a moment in which somebody else could take the name.
+
 ## 0.3.1
 
 New tag and data format in all languages. It does not accept data of older versions. The tag of 0.1.0 stays in `osf.legacy`

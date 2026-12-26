@@ -76,6 +76,26 @@ foreach ($stores as $name => $st) {
     $via = function (string $site) use ($bank, $bk) { $c = new LoginClient('이순신', $bk, $site); $h = $c->start(); return $bank->login($c->answer($bank->challenge($h['user'], $h['nonce']))); };
     ok($via('https://bank.example') !== null, "$name login bound to its site");
     foreach (['https://evil.example', 'http://bank.example', ''] as $s) ok(refused(fn() => $via($s)), "$name relayed login");
+    // new key in one step; a login with the old key that is under way at that moment must not leave a session
+    $hook = new class($st) implements OSF\Store {
+        public ?\Closure $before = null; public ?string $id = null;
+        public function __construct(private OSF\Store $s) {}
+        public function put(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): void { if ($kind === 'sess' && $this->before) { ($this->before)(); $this->id = $id; } $this->s->put($kind, $id, $val, $ttlMs, $grp); }
+        public function add(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): bool { return $this->s->add($kind, $id, $val, $ttlMs, $grp); }
+        public function get(string $kind, string $id): ?string { return $this->s->get($kind, $id); }
+        public function take(string $kind, string $id): ?string { return $this->s->take($kind, $id); }
+        public function delete(string $kind, string $id): bool { return $this->s->delete($kind, $id); }
+        public function deleteGroup(string $kind, string $grp): int { return $this->s->deleteGroup($kind, $grp); }
+        public function purge(): int { return $this->s->purge(); }
+    };
+    $rs = new LoginServer(osf_new_key(), $hook);
+    $k1 = $rs->enroll('김좌진');
+    $go = function (string $k) use ($rs) { $c = new LoginClient('김좌진', $k); $h = $c->start(); return $rs->login($c->answer($rs->challenge($h['user'], $h['nonce']))); };
+    $t1 = $go($k1); $k2 = $rs->replaceKey('김좌진'); $t2 = $go($k2);
+    ok($rs->whoami($t1) === null && $rs->whoami($t2) === '김좌진' && refused(fn() => $go($k1)), "$name replaceKey");
+    try { $rs->replaceKey('없음'); ok(false, "$name replaceKey needs a user"); } catch (\InvalidArgumentException) { ok(!$rs->isEnrolled('없음'), ''); }
+    $hook->before = fn() => $rs->replaceKey('김좌진');
+    ok($go($k2) === null && $hook->id !== null && $st->get('sess', $hook->id) === null, "$name key replaced during a login");
     ok($srv->logoutEverywhere('이순신') === 1 && $srv->whoami($tok) === null, "$name logout everywhere");
     foreach ([null, 'x', [], ['id' => 1, 'time' => 1], ['id' => 'q', 'time' => 1, 'tag' => []]] as $j) ok($srv->login($j) === null, "$name junk");
     $v = new OSF\TxVerifier($st);

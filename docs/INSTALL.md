@@ -15,14 +15,14 @@ The only dependency is [`cryptography`](https://cryptography.io). The post-quant
 One file; needs the `openssl` extension, and `sodium` for device links. Both ship with most PHP installations.
 
 ```bash
-curl -O https://raw.githubusercontent.com/winnerbrothers/osf/v0.3.1/php/osf.php
+curl -O https://raw.githubusercontent.com/winnerbrothers/osf/v0.3.2/php/osf.php
 ```
 
 Or with Composer, straight from GitHub (the package is not on Packagist):
 
 ```bash
 composer config repositories.osf vcs https://github.com/winnerbrothers/osf
-composer require winnerbrothers/osf:^0.3.1
+composer require winnerbrothers/osf:^0.3.2
 ```
 
 ## JavaScript
@@ -30,7 +30,7 @@ composer require winnerbrothers/osf:^0.3.1
 One file for browsers (https or localhost), Node.js 20+, Deno and Bun.
 
 ```bash
-npm install github:winnerbrothers/osf#v0.3.1      # import * as osf from 'planet-osf'
+npm install github:winnerbrothers/osf#v0.3.2      # import * as osf from 'planet-osf'
 ```
 
 In a page, copy `js/osf.js` to your own server and import it from there. Loading security code from someone else's server
@@ -41,17 +41,17 @@ means trusting that server.
 No dependencies. Not on Maven Central; build it once from source:
 
 ```bash
-git clone -b v0.3.1 https://github.com/winnerbrothers/osf && cd osf/java && mvn install
+git clone -b v0.3.2 https://github.com/winnerbrothers/osf && cd osf/java && mvn install
 ```
 
-Then depend on `org.winnerbrothers:planet-osf:0.3.1`. Kotlin and Scala use the same jar. Usage: [java/README.md](../java/README.md).
+Then depend on `org.winnerbrothers:planet-osf:0.3.2`. Kotlin and Scala use the same jar. Usage: [java/README.md](../java/README.md).
 
 ## C# and .NET 8+
 
 Not on nuget.org; reference the projects:
 
 ```bash
-git clone -b v0.3.1 https://github.com/winnerbrothers/osf
+git clone -b v0.3.2 https://github.com/winnerbrothers/osf
 dotnet add reference osf/dotnet/PlanetOsf/PlanetOsf.csproj
 ```
 
@@ -60,7 +60,7 @@ dotnet add reference osf/dotnet/PlanetOsf/PlanetOsf.csproj
 ## Go 1.24+
 
 ```bash
-go get github.com/winnerbrothers/osf/go@v0.3.1    # import osf "github.com/winnerbrothers/osf/go"
+go get github.com/winnerbrothers/osf/go@v0.3.2    # import osf "github.com/winnerbrothers/osf/go"
 ```
 
 Standard library only. Usage: [go/README.md](../go/README.md).
@@ -69,7 +69,7 @@ Standard library only. Usage: [go/README.md](../go/README.md).
 
 ```toml
 [dependencies]
-osf-core = { git = "https://github.com/winnerbrothers/osf", tag = "v0.3.1" }
+osf-core = { git = "https://github.com/winnerbrothers/osf", tag = "v0.3.2" }
 ```
 
 Without the default `std` feature the crate is `no_std` + `alloc`; you supply the clock and the random generator.
@@ -78,7 +78,7 @@ CI compiles it for `thumbv7em-none-eabihf` (Cortex-M4F). It has not been run on 
 ## C and C++
 
 ```bash
-git clone -b v0.3.1 https://github.com/winnerbrothers/osf && cd osf/rust
+git clone -b v0.3.2 https://github.com/winnerbrothers/osf && cd osf/rust
 cargo build --release                             # target/release/libosf_core.a and .so / .dll
 cc ../examples/c/hello.c target/release/libosf_core.a -lpthread -ldl -lm -o hello && ./hello
 ```

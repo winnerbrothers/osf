@@ -23,7 +23,7 @@ from .link import Channel, Link
 from .pairing import Pairing
 from .store import Store
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 __all__ = ["AlreadyEnrolled", "Channel", "InvalidKey", "Key", "Link", "LoginClient", "LoginServer", "OsfError",
            "Pairing", "Rejected", "ServerNotAuthentic", "Store", "decrypt", "decrypt_file", "decrypt_text",
            "encrypt", "encrypt_file", "lock_key", "new_key", "sign", "tag", "unlock_key", "verify", "verify_tag"]

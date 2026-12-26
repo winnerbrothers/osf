@@ -83,6 +83,7 @@ answer = client.answer(hello)                          # raises ServerNotAuthent
 session = srv.login(answer)                           # None if refused
 assert srv.whoami(session) == "이순신"
 srv.logout(session)                                   # or logout_everywhere("이순신"), remove("이순신")
+new_key = srv.replace_key("이순신")                    # lost device: new key, all sessions end
 ```
 
 ```php

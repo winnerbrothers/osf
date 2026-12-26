@@ -162,16 +162,24 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
         return keyText;
     }
     public async Task<bool> IsEnrolledAsync(string user) => await _store.GetAsync("user", Bits.ShaHex(user)).ConfigureAwait(false) != null;
+    /// <summary>Give an existing user a new key in one step and end all sessions. Returns the new key text.
+    /// Ask for a login with the old key first; a session alone should not be enough.</summary>
+    public async Task<string> ReplaceKeyAsync(string user, string? keyText = null)
+    {
+        keyText ??= Osf.NewKey();
+        Key.Parse(keyText);
+        if (!await IsEnrolledAsync(user).ConfigureAwait(false)) throw new ArgumentException("no such user", nameof(user));
+        await _store.PutAsync("user", Bits.ShaHex(user), Osf.Encrypt(_m, keyText, "user|" + user)).ConfigureAwait(false);
+        await LogoutEverywhereAsync(user).ConfigureAwait(false);
+        return keyText;
+    }
     public async Task RemoveAsync(string user)
     {
         await _store.DeleteAsync("user", Bits.ShaHex(user)).ConfigureAwait(false);
         await LogoutEverywhereAsync(user).ConfigureAwait(false);
     }
-    private async Task<Key?> UserKey(string user)
-    {
-        var r = await _store.GetAsync("user", Bits.ShaHex(user)).ConfigureAwait(false);
-        return r == null ? null : Key.Parse(Osf.DecryptText(_m, r, "user|" + user));
-    }
+    private async Task<Key?> UserKey(string user) => Open(user, await _store.GetAsync("user", Bits.ShaHex(user)).ConfigureAwait(false));
+    private Key? Open(string user, string? r) => r == null ? null : Key.Parse(Osf.DecryptText(_m, r, "user|" + user));
 
     /// <summary>Answer to the client's first message. Unknown users get an answer that looks the same.</summary>
     public async Task<LoginChallenge> ChallengeAsync(string? user, string? clientNonce)
@@ -195,14 +203,20 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
         if (rec == null) return null;
         var r = JsonSerializer.Deserialize<JsonElement>(rec);
         string user = r[0].GetString()!, cn = r[1].GetString()!, sn = r[2].GetString()!;
-        var key = await UserKey(user).ConfigureAwait(false);
+        var u = Bits.ShaHex(user);
+        var enrolled = await _store.GetAsync("user", u).ConfigureAwait(false);
+        var key = Open(user, enrolled);
         if (key == null || a.Time < r[3].GetInt64() || a.Time > Bits.MaxTime) return null;
         var age = Bits.Now() - a.Time;
         if (age < -1000 || age > deltaMs) return null;
-        var u = Bits.ShaHex(user);
         if (!Osf.VerifyTag(key, a.Time, cn, a.Tag, "login-c", $"{u}|{a.Id}|{sn}|{site}")) return null;
         var token = Bits.Hex(RandomNumberGenerator.GetBytes(32));                       // only its hash is stored
         await _store.PutAsync("sess", Bits.ShaHex(token), user, sessionTtlMs, u).ConfigureAwait(false);
+        if (await _store.GetAsync("user", u).ConfigureAwait(false) != enrolled)        // key replaced or user removed meanwhile
+        {
+            await LogoutAsync(token).ConfigureAwait(false);
+            return null;
+        }
         return token;
     }
 

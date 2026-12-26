@@ -9,7 +9,8 @@ We aim to answer within five working days. This policy does not authorise testin
 
 | Version | |
 |---|---|
-| 0.3.1 | supported |
+| 0.3.2 | supported |
+| 0.3.1 | same formats; update, see [CHANGELOG.md](CHANGELOG.md) |
 | 0.1.0 – 0.3.0 | **do not use**, see [CHANGELOG.md](CHANGELOG.md) for the defects |
 
 ## What the security rests on

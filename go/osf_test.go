@@ -389,6 +389,49 @@ func TestLogin(t *testing.T) {
 	refuse("removed user", a)
 }
 
+// hookStore runs a function before a session is stored.
+type hookStore struct {
+	Store
+	before func()
+	id     string
+}
+
+func (h *hookStore) Put(kind, id, val string, ttl time.Duration, group string) error {
+	if kind == "sess" && h.before != nil {
+		h.before()
+		h.id = id
+	}
+	return h.Store.Put(kind, id, val, ttl, group)
+}
+
+// A new key comes in one step, and a login with the old key that is under way at that moment leaves no session.
+func TestReplaceKey(t *testing.T) {
+	hook := &hookStore{Store: &MemoryStore{}}
+	srv := NewLoginServer(NewKey(), hook)
+	login := func(k *Key) (string, error) {
+		c := NewLoginClient("이순신", k)
+		a, err := c.Answer(must(srv.Challenge(c.Start())))
+		if err != nil {
+			return "", err
+		}
+		return srv.Login(a)
+	}
+	k1, k2 := must(srv.Enroll("이순신")), NewKey()
+	first := must(login(k1))
+	check(t, srv.ReplaceKey("이순신", k2) == nil, "replace key")
+	_, err := srv.WhoAmI(first)
+	rejected(t, err, "not logged in", "session of the old key")
+	_, err = login(k1)
+	check(t, err != nil, "old key")
+	check(t, must(srv.WhoAmI(must(login(k2)))) == "이순신", "new key")
+	check(t, srv.ReplaceKey("김좌진", k2) != nil && !must(srv.IsEnrolled("김좌진")), "unknown user")
+	hook.before = func() { check(t, srv.ReplaceKey("이순신", NewKey()) == nil, "replace during a login") }
+	_, err = login(k2)
+	rejected(t, err, "login refused", "key replaced during a login")
+	_, ok, err := hook.Get("sess", hook.id)
+	check(t, hook.id != "" && !ok && err == nil, "session left behind")
+}
+
 func TestLoginHTTP(t *testing.T) {
 	srv := NewLoginServer(NewKey(), nil)
 	key := must(srv.Enroll("이순신"))

@@ -65,6 +65,8 @@ export class LoginServer {
   constructor(master: string | Key, store?: Store, opt?: { deltaMs?: number; sessionTtlMs?: number; site?: string })
   enroll(user: string, keyText?: string): Promise<string>
   isEnrolled(user: string): Promise<boolean>
+  /** New key for an existing user in one step; ends all sessions. Ask for a login with the old key first. */
+  replaceKey(user: string, keyText?: string): Promise<string>
   remove(user: string): Promise<void>
   challenge(user: unknown, clientNonce: unknown): Promise<LoginChallenge>
   login(a: unknown): Promise<string | null>

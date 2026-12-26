@@ -23,7 +23,7 @@ assert not osf.verify(key, "pay 900", token)
 PHP is one file with no dependencies:
 
 ```bash
-curl -O https://raw.githubusercontent.com/winnerbrothers/osf/v0.3.1/php/osf.php
+curl -O https://raw.githubusercontent.com/winnerbrothers/osf/v0.3.2/php/osf.php
 ```
 ```php
 require 'osf.php';

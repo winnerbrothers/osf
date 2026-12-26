@@ -196,6 +196,19 @@ async Task Login()
     a = await Fresh(srv);
     await srv.RemoveAsync("이순신");
     Ok(await srv.LoginAsync(a) == null && !await srv.IsEnrolledAsync("이순신"), "removed user");
+
+    // a new key comes in one step, and a login with the old key that is under way at that moment leaves no session
+    var hook = new HookStore();
+    var rs = new LoginServer(master, hook);
+    var k1 = await rs.EnrollAsync("이순신");
+    async Task<string?> With(string k) { var c = new LoginClient("이순신", k); return await rs.LoginAsync(c.Answer(await rs.ChallengeAsync(c.Start()))); }
+    var t1 = await With(k1);
+    var k2 = await rs.ReplaceKeyAsync("이순신");
+    Ok(await rs.WhoamiAsync(t1) == null && await rs.WhoamiAsync(await With(k2)) == "이순신", "replace key");
+    Ok(await Throws<ServerNotAuthentic>(() => With(k1)), "old key after replacing it");
+    Ok(await Throws<ArgumentException>(() => rs.ReplaceKeyAsync("김좌진")) && !await rs.IsEnrolledAsync("김좌진"), "replace key of an unknown user");
+    hook.Before = () => rs.ReplaceKeyAsync("이순신");
+    Ok(await With(k2) == null && hook.Id != null && await hook.GetAsync("sess", hook.Id) == null, "key replaced during a login");
     Ok(await store.AddAsync("k", "1", "v", 500) && !await store.AddAsync("k", "1", "v"), "add once");
     await Task.Delay(700);
     Ok(await store.GetAsync("k", "1") == null && await store.AddAsync("k", "1", "w") && await store.TakeAsync("k", "1") == "w" && await store.TakeAsync("k", "1") == null, "expiry and take");
@@ -431,4 +444,22 @@ internal sealed class Wire(Func<string, string, Task<string?>> serve) : HttpMess
         var r = path == "/refuse" ? null : await serve(path, await q.Content!.ReadAsStringAsync(cancel));
         return r == null ? new HttpResponseMessage(HttpStatusCode.Unauthorized) : new HttpResponseMessage { Content = new StringContent(r, Encoding.UTF8, "application/json") };
     }
+}
+
+/// <summary>Runs a function before a session is stored.</summary>
+sealed class HookStore : IStore
+{
+    private readonly MemoryStore _s = new();
+    public Func<Task>? Before; public string? Id;
+    public async Task PutAsync(string kind, string id, string value, long? ttlMs = null, string group = "")
+    {
+        if (kind == "sess" && Before != null) { await Before(); Id = id; }
+        await _s.PutAsync(kind, id, value, ttlMs, group);
+    }
+    public Task<bool> AddAsync(string kind, string id, string value, long? ttlMs = null, string group = "") => _s.AddAsync(kind, id, value, ttlMs, group);
+    public Task<string?> GetAsync(string kind, string id) => _s.GetAsync(kind, id);
+    public Task<string?> TakeAsync(string kind, string id) => _s.TakeAsync(kind, id);
+    public Task<bool> DeleteAsync(string kind, string id) => _s.DeleteAsync(kind, id);
+    public Task<int> DeleteGroupAsync(string kind, string group) => _s.DeleteGroupAsync(kind, group);
+    public Task PurgeAsync() => _s.PurgeAsync();
 }

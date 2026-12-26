@@ -272,9 +272,20 @@ export class LoginServer {
     return keyText
   }
   async isEnrolled(user) { return await this.#store.get('user', await shaHex(user)) !== null }
+  /** Give an existing user a new key in one step and end all sessions. Returns the new key text.
+   *  Ask for a login with the old key first; a session alone should not be enough. */
+  async replaceKey(user, keyText = newKey()) {
+    await Key.parse(keyText)
+    if (!await this.isEnrolled(user)) throw new TypeError('no such user')
+    await this.#store.put('user', await shaHex(user), await encrypt(await this.#m, keyText, 'user|' + user))
+    await this.logoutEverywhere(user)
+    return keyText
+  }
   async remove(user) { await this.#store.delete('user', await shaHex(user)); await this.logoutEverywhere(user) }
   async #userKey(user) {
-    const r = await this.#store.get('user', await shaHex(user))
+    return this.#open(user, await this.#store.get('user', await shaHex(user)))
+  }
+  async #open(user, r) {
     return r === null ? null : Key.parse(await decryptText(await this.#m, r, 'user|' + user))
   }
   async challenge(user, clientNonce) {
@@ -290,12 +301,13 @@ export class LoginServer {
     if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !Number.isSafeInteger(a.time)) return null
     const rec = await this.#store.take('chal', a.id)           // single use, consumed even on failure
     if (rec === null) return null
-    const [user, cn, sn, ts] = JSON.parse(rec), key = await this.#userKey(user), age = Date.now() - a.time
+    const [user, cn, sn, ts] = JSON.parse(rec), u = await shaHex(user)
+    const enrolled = await this.#store.get('user', u), key = await this.#open(user, enrolled), age = Date.now() - a.time
     if (!key || a.time < ts || age < -1000 || age > this.#delta) return null
-    const u = await shaHex(user)
     if (!await verifyTag(key, a.time, cn, a.tag, 'login-c', `${u}|${a.id}|${sn}|${this.#site}`)) return null
     const token = toHex(random(32))                            // only its hash is stored
     await this.#store.put('sess', await shaHex(token), user, this.#ttl, u)
+    if (await this.#store.get('user', u) !== enrolled) { await this.logout(token); return null }   // key replaced or user removed meanwhile
     return token
   }
   async whoami(token) { return isNonce(token) ? this.#store.get('sess', await shaHex(token)) : null }

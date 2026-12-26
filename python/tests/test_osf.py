@@ -130,6 +130,30 @@ class TestLogin(unittest.TestCase):
         for junk in (None, "", "x", 5, "0" * 64):
             self.assertIsNone(self.srv.whoami(junk))
 
+    def test_replace_key(self):
+        old, session = self.key, self._login()
+        self.key = self.srv.replace_key("이순신")
+        self.assertIsNone(self.srv.whoami(session))
+        self.assertEqual(self.srv.whoami(self._login()), "이순신")
+        with self.assertRaises(osf.ServerNotAuthentic):
+            self._login(key=old)
+        with self.assertRaises(osf.OsfError):
+            self.srv.replace_key("김좌진")
+
+    def test_key_replaced_during_login(self):
+        """A login with the old key that is under way when the key changes must not leave a session."""
+        put, sessions = self.srv.store.put, []
+
+        def slow(kind, *a, **k):
+            if kind == "sess":
+                self.srv.replace_key("이순신")
+                sessions.append(a[0])
+            return put(kind, *a, **k)
+        self.srv.store.put = slow
+        self.assertIsNone(self._login())
+        self.assertEqual(len(sessions), 1)
+        self.assertIsNone(self.srv.store.get("sess", sessions[0]))
+
     def test_relayed_login(self):
         """A site that forwards every message between the user and the real server."""
         srv = osf.LoginServer(self.master, site="https://bank.example")

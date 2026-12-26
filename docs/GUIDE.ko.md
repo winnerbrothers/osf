@@ -41,7 +41,7 @@ osf decrypt my.key 사진.osf 사진복원.jpg
 
 ## 3. PHP에서 사용하기
 
-1. [osf.php](https://raw.githubusercontent.com/winnerbrothers/osf/v0.3.1/php/osf.php)를 내려받아 PHP 프로젝트에 넣습니다. 파일 하나로 동작합니다.
+1. [osf.php](https://raw.githubusercontent.com/winnerbrothers/osf/v0.3.2/php/osf.php)를 내려받아 PHP 프로젝트에 넣습니다. 파일 하나로 동작합니다.
 2. 다음과 같이 호출합니다. PHP 8.1 이상이 필요합니다.
 
    ```php

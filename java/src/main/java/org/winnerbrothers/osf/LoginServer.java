@@ -77,13 +77,29 @@ public final class LoginServer {
 
     public boolean isEnrolled(String user) { return store.get("user", shaHex(user)) != null; }
 
+    /** Gives an existing user a new key in one step and ends all sessions. Returns the new key.
+     *  Ask for a login with the old key first; a session alone should not be enough. */
+    public String replaceKey(String user) { return replaceKey(user, Osf.newKey()); }
+
+    /** @throws IllegalArgumentException if there is no such user */
+    public String replaceKey(String user, String key) {
+        Key.parse(key);
+        if (!isEnrolled(user)) throw new IllegalArgumentException("no such user");
+        store.put("user", shaHex(user), master.encrypt(Crypto.utf8(key), "user|" + user), Store.NEVER, "");
+        logoutEverywhere(user);
+        return key;
+    }
+
     public void remove(String user) {
         store.delete("user", shaHex(user));
         logoutEverywhere(user);
     }
 
     private Key userKey(String user) {
-        String box = store.get("user", shaHex(user));
+        return open(user, store.get("user", shaHex(user)));
+    }
+
+    private Key open(String user, String box) {
         return box == null ? null : Key.parse(Crypto.text(master.decrypt(box, "user|" + user)));
     }
 
@@ -115,12 +131,17 @@ public final class LoginServer {
         if (rec == null) return null;
         List<?> r = (List<?>) Json.parse(rec);
         String user = (String) r.get(0), clientNonce = (String) r.get(1), nonce = (String) r.get(2), u = shaHex(user);
-        Key key = userKey(user);
+        String enrolled = store.get("user", u);
+        Key key = open(user, enrolled);
         long now = System.currentTimeMillis();
         if (key == null || a.time() < (Long) r.get(3) || a.time() > now + 1000 || a.time() < now - deltaMs) return null;
         if (!key.verifyTag(a.time(), clientNonce, a.tag(), "login-c", u + "|" + a.id() + "|" + nonce + "|" + site)) return null;
         String token = hex(random(32));                  // only its hash is stored
         store.put("sess", shaHex(token), user, now + sessionTtlMs, u);
+        if (!enrolled.equals(store.get("user", u))) {    // key replaced or user removed meanwhile
+            logout(token);
+            return null;
+        }
         return token;
     }
 
