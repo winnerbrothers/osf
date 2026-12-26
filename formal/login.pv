@@ -32,7 +32,8 @@ let server =
   in(c, (=id, t: bitstring, p: bitstring));                        (* one answer per identifier *)
   if p = tag(k, t, cn, CLIENT, (u, id, sn, w)) then event Session(k, u, w, cn, sn).
 
-query k, u, w, x, y: bitstring; event(Session(k, u, w, x, y)).                                         (* expected: false, i.e. it can happen *)
+(* An honest user and server can complete a login: must be false. *)
+query k, u, w, x, y: bitstring; event(Session(k, u, w, x, y)) ==> event(Leaked(k)).
 query k, u, w, x, y: bitstring; inj-event(Session(k, u, w, x, y)) ==> inj-event(ClientProof(k, u, w, x, y)) || event(Leaked(k)).
 query k, u, w, x, y: bitstring; inj-event(ClientProof(k, u, w, x, y)) ==> inj-event(ServerProof(k, u, w, x, y)) || event(Leaked(k)).
 process

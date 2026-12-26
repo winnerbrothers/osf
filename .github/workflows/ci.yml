@@ -43,7 +43,7 @@ jobs:
           python -m pytest python/tests/test_hsm.py -v | tee out && grep -q "1 passed" out
 
   formal:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - id: cache

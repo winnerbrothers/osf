@@ -1,6 +1,6 @@
-(* The same act with the building block alone: the request carries an HMAC tag and an encrypted body under the registered key,
-   but no planet is made for the act. Every query of meeting.pv that depends on the protocol fails: ProVerif finds the replay
-   and the later decryption. The authentication of the data themselves holds, because that is what HMAC gives. *)
+(* For comparison, a single message with the same kind of building blocks: an encrypted request with an HMAC tag under the registered
+   key, no state at the receiver and no key exchange. The data are authentic; ProVerif finds the replay and the later decryption.
+   tag-challenge.pv adds a random number of the receiver, which removes the replay. *)
 set attacker = active.
 free c: channel.
 fun mac(bitstring, bitstring): bitstring.

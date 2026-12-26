@@ -120,8 +120,8 @@ succeed. The parts still matter: secrecy and unforgeability rest on them, and th
 represents time, does not make them stronger. The [specification](spec/OSF.md) says exactly what is computed.
 
 The logic of the meeting and of the login is **machine-checked** with ProVerif for any number of simultaneous sessions: an act is
-carried out only as requested and once, and its data stay secret even if the registered key leaks later. The same building blocks
-without the protocol fail two of these statements. [`formal/`](formal/README.md) has the models and what they do not cover.
+carried out only as requested and once, and its data stay secret even if the registered key leaks later. [`formal/`](formal/README.md) has the models, what
+each part contributes, and what they do not cover.
 
 ## What it does not do
 

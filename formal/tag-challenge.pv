@@ -1,0 +1,30 @@
+(* tag-only.pv with one addition: the receiver first sends a random number, which the tag covers. The act is then carried out once per
+   request. A key that leaks later still opens the data, because there is no key exchange. *)
+set attacker = active.
+free c: channel.
+fun mac(bitstring, bitstring): bitstring.
+fun aead(bitstring, bitstring, bitstring, bitstring): bitstring.
+reduc forall k, n, m, ad: bitstring; open(k, n, aead(k, n, m, ad), ad) = m.
+const ENC, TAG: bitstring.
+table keys(bitstring, bitstring, bitstring).
+event Request(bitstring, bitstring, bitstring, bitstring).
+event Carried(bitstring, bitstring, bitstring, bitstring).
+
+let requesting =
+  in(c, (a: bitstring, b: bitstring, act: bitstring, t: bitstring)); get keys(=b, =a, k) in in(c, q: bitstring);
+  new n: bitstring; new d: bitstring; event Request(a, b, act, d);
+  let box = aead(mac(k, (ENC, t, n)), n, (act, d), (a, b)) in
+  out(c, (a, b, t, n, box, mac(k, (TAG, a, b, t, n, box, q)))).
+let accepting =
+  new q: bitstring; out(c, q);
+  in(c, (a: bitstring, b: bitstring, t: bitstring, n: bitstring, box: bitstring, s: bitstring)); get keys(=a, =b, k) in
+  if s = mac(k, (TAG, a, b, t, n, box, q)) then
+  let (act: bitstring, d: bitstring) = open(mac(k, (ENC, t, n)), n, box, (a, b)) in event Carried(a, b, act, d).
+
+query a, b, x, d: bitstring; event(Carried(a, b, x, d)) ==> event(Request(a, b, x, d)).              (* expected: true *)
+query a, b, x, d: bitstring; inj-event(Carried(a, b, x, d)) ==> inj-event(Request(a, b, x, d)).      (* expected: true *)
+query a, b, x, d: bitstring; event(Request(a, b, x, d)) && attacker(d) phase 1 ==> false.           (* expected: false, key found later *)
+
+process
+  ( !(in(c, (a: bitstring, b: bitstring)); if a <> b then new k: bitstring; insert keys(a, b, k); insert keys(b, a, k); phase 1; out(c, k)) )
+  | (!requesting) | (!accepting)

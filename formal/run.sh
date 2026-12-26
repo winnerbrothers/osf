@@ -9,6 +9,7 @@ check() {                                      # file, expected verdicts in orde
 }
 check login "false true true" & jobs+=($!)
 check tag-only "true false false" & jobs+=($!)
+check tag-challenge "true true false" & jobs+=($!)
 # Variants of the model. A line that is not found any more stops the script, so that no variant can be the original by mistake.
 variant() {                                    # name, then pairs: text to find, text to put in its place
   local n=$1 s; s=$(cat meeting.pvl); shift
@@ -18,9 +19,10 @@ variant() {                                    # name, then pairs: text to find,
 A_RANDOM=("new na: bitstring; new y: bitstring;" "let na = n2 in let y = n3 in"); B_RANDOM=("new nb: bitstring; new x: bitstring;" "let nb = n4 in let x = n5 in")
 A_PLANET=("new sa: bitstring;" "let sa = n4 in"); B_PLANET=("new sb: bitstring;" "let sb = n6 in")
 variant planets-only "${A_RANDOM[@]}" "${B_RANDOM[@]}"                                   # the two planets are the only new values
+variant no-prediction "${A_RANDOM[@]}" "${B_RANDOM[@]}" "if p = predict(T1, t2) then" "" "if p = predict(T2, t3) then" ""   # as before, predictions not compared
 variant nothing-new "${A_RANDOM[@]}" "${B_RANDOM[@]}" "${A_PLANET[@]}" "${B_PLANET[@]}"
 variant no-exchange "exp(pa, x)) in" "g) in" "exp(pb, y)) in" "g) in"                    # no one-time key exchange
-for v in "planets-only act true" "planets-only result true" "nothing-new act false" "nothing-new result false" "no-exchange act true" "no-exchange secrecy false\ false"; do
+for v in "planets-only act true" "planets-only result true" "no-prediction act true" "nothing-new act false" "nothing-new result false" "no-exchange act true" "no-exchange secrecy false\ false"; do
   eval "set -- $v"; ( check "meeting-$2" "$3" "$O/$1.pvl" "$1" ) & jobs+=($!)
 done
 wait "${jobs[@]}"                              # the short ones first

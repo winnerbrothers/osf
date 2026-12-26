@@ -1,5 +1,6 @@
-(* The protocol can be completed on both sides. Both statements say "never" and must be false; otherwise the others would say nothing. *)
-query k, a, b, s, x, d: bitstring; event(Carried(k, a, b, s, x, d)).
-query k, a, b, s, x, d, r: bitstring; event(Done(k, a, b, s, x, d, r)).
+(* Two honest devices can complete the protocol. Each statement says that this needs a key known to the attacker, and must be false;
+   otherwise the other statements would say nothing about honest devices. *)
+query k, a, b, s, x, d: bitstring; event(Carried(k, a, b, s, x, d)) ==> event(Leaked(k)).
+query k, a, b, s, x, d, r: bitstring; event(Done(k, a, b, s, x, d, r)) ==> event(Leaked(k)).
 
 process !pairs | devices
