@@ -42,6 +42,22 @@ jobs:
           softhsm2-util --init-token --free --label osf --so-pin 1234 --pin 1234
           python -m pytest python/tests/test_hsm.py -v | tee out && grep -q "1 passed" out
 
+  formal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with: { path: ~/proverif2.05, key: proverif-2.05 }
+      - name: build ProVerif from its source
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ocaml-nox ocaml-findlib
+          curl -sSfL -o pv.tgz https://opam.ocaml.org/cache/md5/7f/7f44869213c887f6e0febc3f890ca064
+          echo "4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4  pv.tgz" | sha256sum -c
+          tar xzf pv.tgz -C ~ && cd ~/proverif2.05 && ./build -nointeract > build.log 2>&1 && test -x proverif
+      - run: PROVERIF=~/proverif2.05/proverif bash formal/run.sh
+
   php:
     runs-on: ubuntu-latest
     strategy:

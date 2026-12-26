@@ -1,0 +1,5 @@
+(* The protocol can be completed on both sides. Both statements say "never" and must be false; otherwise the others would say nothing. *)
+query k, a, b, s, x, d: bitstring; event(Carried(k, a, b, s, x, d)).
+query k, a, b, s, x, d, r: bitstring; event(Done(k, a, b, s, x, d, r)).
+
+process !pairs | devices

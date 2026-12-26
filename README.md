@@ -119,6 +119,10 @@ do not change. With HMAC-SHA-256 alone and no protocol, replay, reflection, reus
 succeed. The parts still matter: secrecy and unforgeability rest on them, and the rotation, which is how the protocol
 represents time, does not make them stronger. The [specification](spec/OSF.md) says exactly what is computed.
 
+The logic of the meeting and of the login is **machine-checked** with ProVerif for any number of simultaneous sessions: an act is
+carried out only as requested and once, and its data stay secret even if the registered key leaks later. The same building blocks
+without the protocol fail two of these statements. [`formal/`](formal/README.md) has the models and what they do not cover.
+
 ## What it does not do
 
 - It cannot help once a registered key is stolen or a device is taken over: the thief can start new meetings under that name.
@@ -137,6 +141,7 @@ Details: [SECURITY.md](SECURITY.md)
 ```bash
 osf attack               # after pip install: runs 12 attacks against your copy
 python tools/independence.py   # other hash, other cipher, same protocol
+PROVERIF=/path/to/proverif formal/run.sh   # the machine-checked models
 bash tools/check.sh      # from a checkout: Python, PHP, JavaScript, Rust and C with each other
 python tools/acts.py quick     # the measurements of the paper: acts, attacks, cost
 python tools/measure.py 2      # the measurements of the paper: tags, login, link, frames

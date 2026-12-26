@@ -1,0 +1,5 @@
+(* A session belongs to one act: the exception Opened(s) of the other statements never concerns a second act. *)
+query k, a, b, s, x, d, k1, a1, b1, x1, d1: bitstring;
+  event(Request(k, a, b, s, x, d)) && event(Request(k1, a1, b1, s, x1, d1)) ==> k = k1 && a = a1 && b = b1 && x = x1 && d = d1.
+
+process !pairs | devices

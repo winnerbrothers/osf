@@ -27,7 +27,8 @@ We aim to answer within five working days. This policy does not authorise testin
 | `lock_key` | the strength of the password (PBKDF2-HMAC-SHA-256, 600,000 rounds) |
 
 The planet rotation is an input to key derivation and adds no strength of its own. The argument is written out in the
-accompanying paper (preprint, not peer reviewed). There is no machine-checked proof.
+accompanying paper (preprint, not peer reviewed). [`formal/`](formal/README.md) contains machine-checked models of the meeting and
+of the login for ProVerif, with a list of what they do not cover.
 
 ## Out of scope: attacks that succeed
 

@@ -1,0 +1,108 @@
+(* The meeting of specification sections 9 and 10, suite X25519, in the symbolic model.
+
+   The attacker controls the network, chooses every clock value, owns the keys of any number of other pairs, may obtain the
+   channel keys and both planets of any other finished act, and after the acts (phase 1) obtains the registered keys as well.
+   Sessions, devices and pairs are unbounded, and a device takes either role towards the same partner under one key.
+
+   This file is a library; the statements are in the files meeting-*.pv:  proverif -lib meeting.pvl meeting-act.pv
+
+   Simplifications: ideal building blocks; the usual equation for Diffie-Hellman, without points of small order; clocks,
+   time windows and frame counters beyond the two frames shown are not modelled, so nothing here is claimed about them. *)
+
+set attacker = active.
+free c: channel.
+
+(* building blocks *)
+fun mac(bitstring, bitstring): bitstring.                          (* HMAC-SHA-256, also as HKDF *)
+fun h(bitstring): bitstring.                                       (* SHA-256 *)
+fun aead(bitstring, bitstring, bitstring, bitstring): bitstring.   (* key, nonce, plaintext, associated data *)
+reduc forall k, n, m, ad: bitstring; open(k, n, aead(k, n, m, ad), ad) = m.
+const g: bitstring.
+fun exp(bitstring, bitstring): bitstring.
+equation forall x, y: bitstring; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+(* planets: a token (address, start time, axis and phases, rotation) and its public rotation rule *)
+fun planet(bitstring, bitstring): bitstring [data].                (* start time, random axis, phases and velocities *)
+fun state(bitstring, bitstring): bitstring.                        (* position of a planet at a time: anyone who has it can compute it *)
+fun registered(bitstring): bitstring [private].                    (* the planet of a registered key *)
+
+const STATE, TAG, LINK, LINK1, HSA, HSB, CHA, CHB, CONNECT, PRED, SUITE, n2, n3, n4, n5, n6, ACT, FINAL, DATA0: bitstring.
+const open_door, transfer: bitstring.                              (* two acts the accepting side allows *)
+
+letfun tag(k: bitstring, t: bitstring, n: bitstring, domain: bitstring, aad: bitstring) =
+  mac(mac(k, (STATE, t, state(registered(k), t))), (TAG, domain, t, n, aad)).
+letfun predict(p: bitstring, t: bitstring) = h((PRED, h(p), t, state(p, t))).
+letfun frame(k: bitstring, p: bitstring, typ: bitstring, t: bitstring, m: bitstring) =
+  (typ, t, aead(mac(k, (typ, t, state(p, t))), DATA0, m, (typ, t))).
+
+table keys(bitstring, bitstring, bitstring).                       (* device, partner, pair key *)
+
+event Leaked(bitstring).                                           (* pair key known to the attacker during the acts *)
+event Opened(bitstring).                                           (* channel keys and planets of this act given away *)
+event Request(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).      (* key, accepting, requesting, session, act, data *)
+event Carried(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).
+event Replied(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).
+event Done(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).
+
+(* --- the requesting side makes one planet and starts the act ------------------------------------------------------------ *)
+let requesting(b: bitstring) =
+  in(c, a: bitstring); get keys(=b, =a, k) in
+  in(c, act: bitstring); new d: bitstring;                         (* the act and its data are fixed before the meeting *)
+  new nb: bitstring; new x: bitstring; in(c, tb: bitstring);
+  let m1 = (SUITE, a, b, nb, tb, exp(g, x)) in
+  out(c, (m1, tag(k, tb, nb, LINK1, h(m1))));                      (* 1 request *)
+  in(c, (m2: bitstring, box2: bitstring));
+  let (na: bitstring, ta: bitstring, pa: bitstring) = m2 in
+  let th = h((m1, m2)) in
+  let prk = mac(mac(k, (LINK, th)), exp(pa, x)) in
+  let hsA = mac(prk, (HSA, th)) in let hsB = mac(prk, (HSB, th)) in
+  let T1 = open(hsA, n2, box2, th) in                              (* 2 the planet of the other side *)
+  in(c, t2: bitstring); out(c, aead(hsB, n3, (t2, predict(T1, t2)), th));     (* 3 prediction *)
+  in(c, box4: bitstring); let (=CONNECT, tA: bitstring) = open(hsA, n4, box4, th) in
+  new sb: bitstring; in(c, t0: bitstring); let T2 = planet(t0, sb) in
+  out(c, aead(hsB, n5, T2, th));                                   (* 5 our planet *)
+  in(c, box6: bitstring); let (t3: bitstring, p: bitstring) = open(hsA, n6, box6, th) in
+  if p = predict(T2, t3) then
+  let sid = h((th, h(T1), h(T2))) in
+  let kA = mac(prk, (CHA, sid)) in let kB = mac(prk, (CHB, sid)) in
+  in(c, t7: bitstring);
+  event Request(k, a, b, sid, act, d);
+  out(c, frame(kB, T2, ACT, t7, (act, d)));                        (* 7 the act *)
+  in(c, (=FINAL, t8: bitstring, box8: bitstring));
+  let r = open(mac(kA, (FINAL, t8, state(T1, t8))), DATA0, box8, (FINAL, t8)) in
+  event Done(k, a, b, sid, act, d, r);                             (* both planets are gone *)
+  in(c, =sid); event Opened(sid); out(c, (kA, kB, T1, T2)).
+
+(* --- the accepting side ------------------------------------------------------------------------------------------------- *)
+let accepting(a: bitstring) =
+  in(c, (m1: bitstring, t1: bitstring));
+  let (=SUITE, =a, b: bitstring, nb: bitstring, tb: bitstring, pb: bitstring) = m1 in
+  get keys(=a, =b, k) in
+  if t1 = tag(k, tb, nb, LINK1, h(m1)) then
+  new na: bitstring; new y: bitstring; in(c, ta: bitstring);
+  let m2 = (na, ta, exp(g, y)) in let th = h((m1, m2)) in
+  let prk = mac(mac(k, (LINK, th)), exp(pb, y)) in
+  let hsA = mac(prk, (HSA, th)) in let hsB = mac(prk, (HSB, th)) in
+  new sa: bitstring; let T1 = planet(ta, sa) in
+  out(c, (m2, aead(hsA, n2, T1, th)));
+  in(c, box3: bitstring); let (t2: bitstring, p: bitstring) = open(hsB, n3, box3, th) in
+  if p = predict(T1, t2) then
+  in(c, tA: bitstring); out(c, aead(hsA, n4, (CONNECT, tA), th));
+  in(c, box5: bitstring); let T2 = open(hsB, n5, box5, th) in
+  in(c, t3: bitstring); out(c, aead(hsA, n6, (t3, predict(T2, t3)), th));
+  let sid = h((th, h(T1), h(T2))) in
+  let kA = mac(prk, (CHA, sid)) in let kB = mac(prk, (CHB, sid)) in
+  in(c, (=ACT, t7: bitstring, box7: bitstring));
+  let (act: bitstring, d: bitstring) = open(mac(kB, (ACT, t7, state(T2, t7))), DATA0, box7, (ACT, t7)) in
+  if act = open_door || act = transfer then
+  event Carried(k, a, b, sid, act, d);
+  new r: bitstring; in(c, t8: bitstring);
+  event Replied(k, a, b, sid, act, d, r);
+  out(c, frame(kA, T1, FINAL, t8, r));
+  in(c, =sid); event Opened(sid); out(c, (kA, kB, T1, T2)).
+
+(* any number of devices and pairs; a key may be given to the attacker at the start, and every key is given to it in phase 1 *)
+let pairs =
+  in(c, (a: bitstring, b: bitstring)); if a <> b then new k: bitstring; insert keys(a, b, k); insert keys(b, a, k);
+  ( (in(c, =CONNECT); event Leaked(k); out(c, (k, registered(k)))) | (phase 1; out(c, (k, registered(k)))) ).
+let devices = (!in(c, d: bitstring); requesting(d)) | (!in(c, d: bitstring); accepting(d)).

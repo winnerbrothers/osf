@@ -1,0 +1,5 @@
+(* A result is accepted only if the partner carried out this act in this meeting and sent this result, and once per result. *)
+query k, a, b, s, x, d, r: bitstring;
+  inj-event(Done(k, a, b, s, x, d, r)) ==> inj-event(Replied(k, a, b, s, x, d, r)) || event(Leaked(k)) || event(Opened(s)).
+
+process !pairs | devices

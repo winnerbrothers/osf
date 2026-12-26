@@ -1,0 +1,6 @@
+(* An act is carried out only if the partner requested exactly this act with these data in this meeting, and once per request,
+   unless the pair key was known to the attacker during the act or the keys and planets of this very meeting were given away. *)
+query k, a, b, s, x, d: bitstring;
+  inj-event(Carried(k, a, b, s, x, d)) ==> inj-event(Request(k, a, b, s, x, d)) || event(Leaked(k)) || event(Opened(s)).
+
+process !pairs | devices

@@ -1,0 +1,7 @@
+(* The data of an act and its result stay secret, also after every registered key has become known (phase 1). *)
+query k, a, b, s, x, d: bitstring;
+  event(Request(k, a, b, s, x, d)) && attacker(d) phase 1 ==> event(Leaked(k)) || event(Opened(s)).
+query k, a, b, s, x, d, r: bitstring;
+  event(Replied(k, a, b, s, x, d, r)) && attacker(r) phase 1 ==> event(Leaked(k)) || event(Opened(s)).
+
+process !pairs | devices

@@ -1,0 +1,40 @@
+(* Login with the registered planet, specification section 8: three messages, no key exchange.
+
+   The attacker controls the network, chooses the clock values, runs sites of its own, and owns any number of other users.
+   A user may be led to a site of the attacker; the browser then puts that address into its tag. *)
+set attacker = active.
+free c: channel.
+fun mac(bitstring, bitstring): bitstring.
+fun state(bitstring, bitstring): bitstring.
+fun registered(bitstring): bitstring [private].
+const STATE, TAG, SERVER, CLIENT: bitstring.
+letfun tag(k: bitstring, t: bitstring, n: bitstring, domain: bitstring, aad: bitstring) =
+  mac(mac(k, (STATE, t, state(registered(k), t))), (TAG, domain, t, n, aad)).
+table users(bitstring, bitstring, bitstring).                      (* user, address of the server, key *)
+
+event Leaked(bitstring).
+event ServerProof(bitstring, bitstring, bitstring, bitstring, bitstring).   (* key, user, address, client nonce, server nonce *)
+event ClientProof(bitstring, bitstring, bitstring, bitstring, bitstring).
+event Session(bitstring, bitstring, bitstring, bitstring, bitstring).
+
+let client =
+  in(c, (u: bitstring, w: bitstring)); get users(=u, w0, k) in     (* w, the address it is connected to, can be any *)
+  new cn: bitstring; out(c, (u, cn));
+  in(c, (id: bitstring, sn: bitstring, ts: bitstring, p: bitstring));
+  if p = tag(k, ts, sn, SERVER, (u, id, cn, w)) then
+  event ClientProof(k, u, w, cn, sn);
+  in(c, t: bitstring); out(c, (id, t, tag(k, t, cn, CLIENT, (u, id, sn, w)))).
+let server =
+  in(c, (u: bitstring, cn: bitstring)); get users(=u, w, k) in
+  new id: bitstring; new sn: bitstring; in(c, ts: bitstring);
+  event ServerProof(k, u, w, cn, sn);
+  out(c, (id, sn, ts, tag(k, ts, sn, SERVER, (u, id, cn, w))));
+  in(c, (=id, t: bitstring, p: bitstring));                        (* one answer per identifier *)
+  if p = tag(k, t, cn, CLIENT, (u, id, sn, w)) then event Session(k, u, w, cn, sn).
+
+query k, u, w, x, y: bitstring; event(Session(k, u, w, x, y)).                                         (* expected: false, i.e. it can happen *)
+query k, u, w, x, y: bitstring; inj-event(Session(k, u, w, x, y)) ==> inj-event(ClientProof(k, u, w, x, y)) || event(Leaked(k)).
+query k, u, w, x, y: bitstring; inj-event(ClientProof(k, u, w, x, y)) ==> inj-event(ServerProof(k, u, w, x, y)) || event(Leaked(k)).
+process
+  ( !(in(c, (u: bitstring, w: bitstring)); new k: bitstring; insert users(u, w, k); in(c, =u); event Leaked(k); out(c, (k, registered(k)))) )
+  | (!client) | (!server)

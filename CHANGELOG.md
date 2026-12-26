@@ -2,13 +2,14 @@
 
 ## main, not yet in a package
 
-Formats are unchanged. Two checks are stricter, see the last two items.
+Formats are unchanged. Two checks are stricter: the names that `enroll` accepts, and upper-case hexadecimal digits.
 
 - `Meeting` (Python, PHP, JavaScript, Java, .NET, Go): two planets made for one act and destroyed when it is done. Specification,
   section 10.
 - `StoragePlanet`, `Visitor`, `Space` (Python, JavaScript): data with a limited life and a set capacity. Section 11.
 - `LoginServer.meet`, `holds`, `session` (Python, PHP, JavaScript): login and other acts of a user as meetings. The example sites use
   them.
+- `formal/`: machine-checked models of the meeting and the login for ProVerif. `tools/compare.py`: one act by OSF, TLS 1.3 and Noise.
 - `Channel.close` now also forgets both planets, and a `Link` does not keep them after the handshake.
 - `enroll` (all six languages) refuses names that a login by meeting cannot use: `|`, line breaks, more than 128 characters.
   Users who already have such a name can still log in with `challenge` and `login`.
