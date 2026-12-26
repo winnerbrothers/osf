@@ -1,6 +1,7 @@
 # OSF specification
 
-Describes package 0.3.1 and later.
+Sections 1 to 9 describe package 0.3.1 and later. Meetings (section 10, and login by meeting) and storage planets (section 11) are in
+the `main` branch and not yet in a package.
 
 OSF is a protocol over approved, standard algorithms: HMAC-SHA-256 (FIPS 198-1), SHA-256 (FIPS 180-4),
 HKDF (RFC 5869), AES-256-GCM (SP 800-38D), X25519 (RFC 7748) and, optionally, ML-KEM-768 (FIPS 203).

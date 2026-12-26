@@ -27,10 +27,10 @@
 
 ## 2. 행위마다 두 행성 생성하기
 
-OSF의 핵심 기능입니다. 로그인, 출입문 개방, 송금, 대화 등 행위 하나마다 양측이 행성을 하나씩 생성하고, 상호인증이 끝나면 전용 암호화 채널로 작업을 처리한 뒤 두 행성을 폐기합니다. 이 기능은 GitHub의 최신 소스에 포함되어 있으며, 공개된 패키지 0.3.2에는 아직 없습니다. 다음 명령으로 설치합니다. [Git](https://git-scm.com)이 필요합니다.
+OSF의 핵심 기능입니다. 로그인, 출입문 개방, 송금, 대화 등 행위 하나마다 양측이 행성을 하나씩 생성하고, 상호인증이 끝나면 전용 암호화 채널로 작업을 처리한 뒤 두 행성을 폐기합니다. 이 기능은 GitHub의 최신 소스에 포함되어 있으며, 공개된 패키지 0.3.2에는 아직 없습니다. 다음 명령으로 설치합니다. [Git](https://git-scm.com)이 필요합니다. 두 버전의 번호가 같으므로, 0.3.2를 이미 설치한 경우에는 `--force-reinstall`이 있어야 교체됩니다.
 
 ```bash
-pip install "git+https://github.com/winnerbrothers/osf#subdirectory=python"
+pip install --force-reinstall "git+https://github.com/winnerbrothers/osf#subdirectory=python"
 ```
 
 ```python

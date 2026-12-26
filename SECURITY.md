@@ -9,7 +9,8 @@ We aim to answer within five working days. This policy does not authorise testin
 
 | Version | |
 |---|---|
-| 0.3.2 | supported |
+| `main` | supported |
+| 0.3.2 | supported. Known problem in Python: a deeply nested handshake or pairing message raises `RecursionError` instead of `Rejected`, before any key is checked. Catch `Exception` around `Link.step` and `Pairing.step`, or use `main` |
 | 0.3.1 | same formats; update, see [CHANGELOG.md](CHANGELOG.md) |
 | 0.1.0 – 0.3.0 | **do not use**, see [CHANGELOG.md](CHANGELOG.md) for the defects |
 

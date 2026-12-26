@@ -79,6 +79,8 @@ A meeting is made for one act: a payment, opening a door, a conversation. Each s
 planets and the keys made for the meeting when the act is done.
 
 ```java
+import java.util.Set;
+
 Meeting phone = Meeting.request(key, "이순신", "정문", "열기");      // who asks, whom, and for what
 Meeting door = Meeting.accept(key, "정문", "이순신", Set.of("열기"));  // the acts this side allows
 byte[] n = phone.start();                                   // seven messages; send them over any network

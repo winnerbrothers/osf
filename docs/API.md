@@ -81,7 +81,7 @@ while m is not None:
 seen = b"".join(visitor.read(ask, i, planet.answer(answer, visitor.ask(ask, i))) for i in range(visitor.pieces))
 assert seen == video
 
-planet.end()                                          # or 8 hours later: no copy of the file can be decrypted any more
+planet.end()                                          # or 8 hours later: pieces that were not opened stay encrypted in every copy
 assert not planet.alive
 ```
 
@@ -196,7 +196,7 @@ Complete sites: `examples/python/web_login.py`, `examples/php/web_login.php`. Th
 
 ## Login with the registered planet
 
-The same purpose with one round trip less and no state between the calls except in the database. It uses the registered planet and
+The same purpose with two round trips less and no state between the calls except in the database. It uses the registered planet and
 fresh random numbers instead of two new planets. Four short messages: the client asks, the server answers with its proof, the client checks it and answers with its own
 proof, the server opens a session.
 
@@ -263,7 +263,7 @@ assert drone.channel.open(frame) == b"turn left"
 
 | Option | Default | Meaning |
 |---|---|---|
-| `suite` | `X25519MLKEM768` if available, else `X25519` | Both sides must use the same one. Use `suite="X25519"` to talk to PHP, JavaScript, Rust or C. |
+| `suite` | `X25519MLKEM768` if available, else `X25519` | Both sides must use the same one. Use `suite="X25519"` to talk to PHP, JavaScript, Java, .NET, Rust or C. |
 | `delta_ms` | 2000 | Oldest frame accepted |
 | `active_ms` | 3600000 | Life of the link; afterwards make a new one |
 | `max_rtt_ms` | none | Refuse when the round trip is longer, which limits how far away a relay can be |

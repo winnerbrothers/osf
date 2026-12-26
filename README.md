@@ -10,7 +10,7 @@ For **Python, PHP, JavaScript, Java, C#/.NET, Go, Rust and C**, with the same fo
 **한국어:** [설치 및 사용 안내](docs/GUIDE.ko.md) · [보안 원리](docs/WHY-SECURE.ko.md) · [홈페이지와 실시간 시연](https://planet.winnerbrothers.org)
 
 ```bash
-pip install "git+https://github.com/winnerbrothers/osf#subdirectory=python"
+pip install --force-reinstall "git+https://github.com/winnerbrothers/osf#subdirectory=python"
 ```
 ```python
 import osf
@@ -30,7 +30,7 @@ assert result == b"opened" and not phone.alive and not door.alive
 ```
 
 > **Installing `Meeting` and `StoragePlanet`.** They are in the `main` branch and not yet in the published package 0.3.2.
-> Python: `pip install "git+https://github.com/winnerbrothers/osf#subdirectory=python"`. Other languages: use `main` instead of
+> Python: `pip install --force-reinstall "git+https://github.com/winnerbrothers/osf#subdirectory=python"`. Other languages: use `main` instead of
 > the tag `v0.3.2`. Everything else on this page is in both.
 
 ## One use is one act
@@ -49,10 +49,10 @@ turned on by the next attempt and is destroyed when the act ends.
 
 | Task | Function | Built on |
 |---|---|---|
-| **One act between two parties, with two planets made for it** | `Meeting` | the six steps of WO 2025/127469 A1, X25519, AES-256-GCM |
+| **One act between two parties, with two planets made for it** | `Meeting` | six messages in the order of claim 9 of WO 2025/127469 A1 (in the author's opinion), X25519, AES-256-GCM |
 | Login without passwords; the server proves itself too | `LoginServer.meet` with `Meeting`, or `LoginServer` with `LoginClient` | `Meeting`, or a challenge–response with the registered planet |
 | Data with a limited life and a set capacity | `StoragePlanet` `Visitor` `Space` | `Meeting`, AES-256-GCM |
-| Permanent channel between two devices | `Link` | the same six steps |
+| Longer-lived channel between two devices (one hour unless set otherwise) | `Link` | the same six messages |
 | Authenticated commands for drones and vehicles; notice jamming and attacks | `osf.defense` | `Link` |
 | Encrypt text, data, files | `encrypt` `decrypt` `encrypt_file` | AES-256-GCM |
 | Detect any change to data | `sign` `verify` | HMAC-SHA-256 |
@@ -108,7 +108,8 @@ come from the random generator of the operating system, so they cannot be comput
 1. The requester asks. 2. The accepting side sends a new planet. 3. The requester sends the position it predicts for a given time.
 4. The accepting side compares and allows the connection. 5. and 6. The same in the other direction. 7. The act.
 
-Steps 1 to 6 follow claim 9 of patent application WO 2025/127469 A1. Position, axis and rates of both planets, together with a
+In the author's opinion the order of steps 1 to 6 follows claim 9 of patent application WO 2025/127469 A1; the key exchange and the
+encryption are additions. Position, axis and rates of both planets, together with a
 one-time key exchange, give the keys of the channel. Every frame has a key of its own, taken from the state of the sender's planet
 at that time.
 
@@ -138,7 +139,7 @@ osf attack               # after pip install: runs 12 attacks against your copy
 python tools/independence.py   # other hash, other cipher, same protocol
 bash tools/check.sh      # from a checkout: Python, PHP, JavaScript, Rust and C with each other
 python tools/acts.py quick     # the measurements of the paper: acts, attacks, cost
-python tools/measure.py 1      # the measurements of the paper: tags, login, link, frames
+python tools/measure.py 2      # the measurements of the paper: tags, login, link, frames
 ```
 
 `tools/check.sh` compares every language with the same [known answers](kat/vectors.json), connects every pair of languages

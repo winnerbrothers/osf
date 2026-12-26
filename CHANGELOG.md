@@ -2,7 +2,7 @@
 
 ## main, not yet in a package
 
-Existing formats and functions are unchanged.
+Formats are unchanged. Two checks are stricter, see the last two items.
 
 - `Meeting` (Python, PHP, JavaScript, Java, .NET, Go): two planets made for one act and destroyed when it is done. Specification,
   section 10.
@@ -14,6 +14,8 @@ Existing formats and functions are unchanged.
   Users who already have such a name can still log in with `challenge` and `login`.
 - Handshake and pairing messages with deeply nested JSON raised `RecursionError` instead of `Rejected` (Python, also in 0.3.2). A
   server loop that handles only errors of this library would have stopped.
+- Handshake messages with upper-case hexadecimal digits are refused (Python, PHP), as the specification always said and the other
+  languages already did.
 
 ## 0.3.2
 

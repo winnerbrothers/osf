@@ -1,13 +1,13 @@
 # Installation
 
 `Meeting` and `StoragePlanet` are in the `main` branch and not yet in the published package 0.3.2. To use them, take the lines marked
-*main*.
+*main*. Both have the version number 0.3.2, so `pip` replaces an installed package only with `--force-reinstall`.
 
 ## Python 3.9+
 
 ```bash
 pip install planet-osf             # import name: osf
-pip install "git+https://github.com/winnerbrothers/osf#subdirectory=python"      # main
+pip install --force-reinstall "git+https://github.com/winnerbrothers/osf#subdirectory=python"      # main
 pip install "planet-osf[hsm]"      # adds PKCS#11 hardware keys
 ```
 

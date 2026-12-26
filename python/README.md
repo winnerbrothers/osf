@@ -10,7 +10,7 @@ For **Python, PHP, JavaScript, Java, C#/.NET, Go, Rust and C**, with the same fo
 **한국어:** [설치 및 사용 안내](https://github.com/winnerbrothers/osf/blob/main/docs/GUIDE.ko.md) · [보안 원리](https://github.com/winnerbrothers/osf/blob/main/docs/WHY-SECURE.ko.md) · [홈페이지와 실시간 시연](https://planet.winnerbrothers.org)
 
 ```bash
-pip install "git+https://github.com/winnerbrothers/osf#subdirectory=python"
+pip install --force-reinstall "git+https://github.com/winnerbrothers/osf#subdirectory=python"
 ```
 ```python
 import osf
@@ -30,7 +30,7 @@ assert result == b"opened" and not phone.alive and not door.alive
 ```
 
 > **Installing `Meeting` and `StoragePlanet`.** They are in the `main` branch and not yet in the published package 0.3.2.
-> Python: `pip install "git+https://github.com/winnerbrothers/osf#subdirectory=python"`. Other languages: use `main` instead of
+> Python: `pip install --force-reinstall "git+https://github.com/winnerbrothers/osf#subdirectory=python"`. Other languages: use `main` instead of
 > the tag `v0.3.2`. Everything else on this page is in both.
 
 ## One use is one act
@@ -49,10 +49,10 @@ turned on by the next attempt and is destroyed when the act ends.
 
 | Task | Function | Built on |
 |---|---|---|
-| **One act between two parties, with two planets made for it** | `Meeting` | the six steps of WO 2025/127469 A1, X25519, AES-256-GCM |
+| **One act between two parties, with two planets made for it** | `Meeting` | six messages in the order of claim 9 of WO 2025/127469 A1 (in the author's opinion), X25519, AES-256-GCM |
 | Login without passwords; the server proves itself too | `LoginServer.meet` with `Meeting`, or `LoginServer` with `LoginClient` | `Meeting`, or a challenge–response with the registered planet |
 | Data with a limited life and a set capacity | `StoragePlanet` `Visitor` `Space` | `Meeting`, AES-256-GCM |
-| Permanent channel between two devices | `Link` | the same six steps |
+| Longer-lived channel between two devices (one hour unless set otherwise) | `Link` | the same six messages |
 | Authenticated commands for drones and vehicles; notice jamming and attacks | `osf.defense` | `Link` |
 | Encrypt text, data, files | `encrypt` `decrypt` `encrypt_file` | AES-256-GCM |
 | Detect any change to data | `sign` `verify` | HMAC-SHA-256 |
