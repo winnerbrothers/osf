@@ -186,6 +186,30 @@ export async function decrypt(key, box, aad = '') {
 }
 export const decryptText = async (key, box, aad = '') => new TextDecoder('utf-8', { ignoreBOM: true }).decode(await decrypt(key, box, aad))
 
+const CHUNK = 65536, FILEMAGIC = 'OSFFILE\n'
+const fileKey = async (k, head) => hmac(await k.stateKey(Number(u64(head, 8))), `${LABEL}|file|${toHex(head.subarray(16))}`)
+const chunks = async (blob, at, size, out, fn) => {
+  const n = Math.max(1, Math.ceil((blob.size - at) / size))
+  for (let i = 0; i < n; i++) {
+    const part = new Uint8Array(await blob.slice(at + i * size, at + (i + 1) * size).arrayBuffer())
+    out.push(await fn(concat(new Uint8Array(3), be64(i), Uint8Array.of(i === n - 1 ? 1 : 0)), part))
+    if (out.length === 256) out.splice(0, 256, new Blob(out))              // lets the browser move the finished part out of memory
+  }
+  return new Blob(out)
+}
+/** Encrypt a Blob or File of any size. Every language decrypts the result with its decrypt-file function. */
+export async function encryptFile(key, file) {
+  const k = await Key.parse(key), head = concat(te.encode(FILEMAGIC), be64(Date.now()), random(16)), ek = await fileKey(k, head)
+  return chunks(file, 0, CHUNK, [head], (iv, part) => seal(ek, iv, part, head))
+}
+/** The Blob is returned only if the whole file is authentic. */
+export async function decryptFile(key, file) {
+  const k = await Key.parse(key), head = new Uint8Array(await file.slice(0, 32).arrayBuffer())
+  if (head.length !== 32 || !te.encode(FILEMAGIC).every((x, i) => x === head[i]) || u64(head, 8) > BigInt(Number.MAX_SAFE_INTEGER)) throw new Rejected('not an OSF file')
+  const ek = await fileKey(k, head)
+  return chunks(file, 32, CHUNK + 16, [], (iv, part) => unseal(ek, iv, part, head, 'wrong key, altered or truncated file'))
+}
+
 const ROUNDS = 600000
 const pbkdf = async (pw, salt) => new Uint8Array(await subtle().deriveBits(
   { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ROUNDS }, await subtle().importKey('raw', te.encode(pw), 'PBKDF2', false, ['deriveBits']), 256))

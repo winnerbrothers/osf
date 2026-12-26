@@ -25,6 +25,7 @@ if err != nil {
 
 Save the key with `key.Text()` and read it back with `osf.ParseKey(text)`. Printing a key shows only its fingerprint.
 `osf.LockKey(key, password)` and `osf.UnlockKey` protect a backup with a password.
+`osf.EncryptFile(key, source, target)` and `osf.DecryptFile` handle files of any size.
 
 ## Sign
 

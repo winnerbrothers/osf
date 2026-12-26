@@ -41,6 +41,8 @@ public final class Interop {
             case "meet" -> meet(in, a[1].equals("request"), a[2], a[3], a[4]);
             case "login" -> login(in, a[1], a[2], a[3]);
             case "pack", "own", "visit" -> store(in, a[0], a[1], Path.of(a[2]));
+            case "enc" -> Osf.encryptFile(a[1], Path.of(a[2]), Path.of(a[3]));
+            case "dec" -> Osf.decryptFile(a[1], Path.of(a[2]), Path.of(a[3]));
             case "call" -> print(Osf.canonicalTx(call((List<?>) Json.parse(a[1]))));
             case "fuzz" -> fuzz((Map<?, ?>) Json.parse(Files.readString(Path.of(a[1]))));
             case "serve" -> serve(in, a[1], a[2]);

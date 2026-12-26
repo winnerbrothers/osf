@@ -26,6 +26,7 @@ import (
 //	osf-go '["encrypt", KEY, "text"]'     like interop/call.py
 //	osf-go cases.json                     like interop/fuzz.mjs
 //	osf-go pack|own|visit KEY FILE        like interop/store.py
+//	osf-go enc|dec KEY SOURCE TARGET      like interop/file.py
 
 func TestMain(m *testing.M) {
 	switch a := os.Args[1:]; {
@@ -37,6 +38,15 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		fmt.Fprintln(os.Stderr, "ok", session)
+	case len(a) == 4 && (a[0] == "enc" || a[0] == "dec"):
+		k, do := must(ParseKey(a[1])), EncryptFile
+		if a[0] == "dec" {
+			do = DecryptFile
+		}
+		if err := do(k, a[2], a[3]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case len(a) == 3 && (a[0] == "pack" || a[0] == "own" || a[0] == "visit"):
 		if err := store(a[0], a[1], a[2], bufio.NewReader(os.Stdin)); err != nil {
 			fmt.Fprintln(os.Stderr, err)

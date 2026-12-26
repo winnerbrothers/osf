@@ -328,3 +328,40 @@ fn damaged_stored_data() {
     }
     for bad in [&b""[..], &file[..23], &[0; 100]] { assert_eq!(Visitor::open(bad, bad.len() as u64).err(), Some(Error::Malformed)) }
 }
+
+#[test]
+fn files() {
+    let k = Key::generate(at(0), &mut rng());
+    let seal = |data: &[u8]| {
+        let mut f = FileCipher::encrypt(&k, at(0), &mut rng());
+        let (mut out, n) = (f.head().to_vec(), data.len().div_ceil(FILE_CHUNK).max(1));
+        for i in 0..n { out.extend(f.chunk(&data[i * FILE_CHUNK..data.len().min((i + 1) * FILE_CHUNK)], i == n - 1).unwrap()) }
+        assert_eq!(f.chunk(b"", true), Err(Error::Usage));
+        out
+    };
+    let open = |k: &Key, file: &[u8]| -> Result<Vec<u8>> {
+        let (mut f, b) = (FileCipher::decrypt(k, &file[..file.len().min(FILE_HEAD)])?, &file[FILE_HEAD..]);
+        let (mut out, n) = (Vec::new(), b.len().div_ceil(FILE_CHUNK + 16).max(1));
+        for i in 0..n {
+            let r = f.chunk(&b[i * (FILE_CHUNK + 16)..b.len().min((i + 1) * (FILE_CHUNK + 16))], i == n - 1);
+            if r.is_err() { assert_eq!(f.chunk(&b[..16.min(b.len())], true), Err(Error::Usage)) }
+            out.extend(r?);
+        }
+        Ok(out)
+    };
+    for n in [0, 1, FILE_CHUNK - 1, FILE_CHUNK, FILE_CHUNK + 1, 3 * FILE_CHUNK] {
+        let data = random(n);
+        let file = seal(&data);
+        assert!(open(&k, &file).unwrap() == data, "{n}");
+        let mut flip = file.clone();
+        *flip.last_mut().unwrap() ^= 1;
+        for bad in [&flip[..], &file[..file.len() - 1], &[&file[..], &[0]].concat(), &file[..32]] { assert_eq!(open(&k, bad).err(), Some(Error::Forged), "{n}") }
+        if n > FILE_CHUNK { assert_eq!(open(&k, &file[..32 + FILE_CHUNK + 16]).err(), Some(Error::Forged)) }
+        assert_eq!(open(&Key::generate(at(0), &mut rng()), &file).err(), Some(Error::Forged));
+        for bad in [&b""[..], &file[..31], &[0; 32], &[&b"OSFFILE\n"[..], &[255; 24]].concat()] { assert_eq!(open(&k, bad).err(), Some(Error::Malformed)) }
+    }
+    let mut f = FileCipher::encrypt(&k, at(0), &mut rng());
+    assert_eq!((f.chunk(b"short", false), f.chunk(&random(FILE_CHUNK + 1), true)), (Err(Error::Usage), Err(Error::Usage)));
+    f.chunk(&random(FILE_CHUNK), false).unwrap();
+    assert_eq!(f.chunk(b"", true), Err(Error::Usage));
+}

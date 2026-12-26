@@ -171,9 +171,15 @@ def storage(_):
     assert p.returncode == 0, p.stderr.decode()
 
 
+def files(_):
+    p = subprocess.run([sys.executable, "files.py", "dotnet", *NET], cwd=INTEROP, capture_output=True, timeout=300)
+    print("    ", p.stdout.decode().strip())
+    assert p.returncode == 0, p.stderr.decode()
+
+
 others = [x for x in PEER if x != "dotnet"]
 jobs = [(link, p) for o in others for p in ((o, "dotnet"), ("dotnet", o))] + [(link, ("dotnet", "dotnet"))]
-jobs += [(by_meeting, ("python", "dotnet")), (storage, ("all",))]
+jobs += [(by_meeting, ("python", "dotnet")), (storage, ("all",)), (files, ("all",))]
 jobs += [(meeting, p) for p in (("python", "dotnet"), ("dotnet", "python"))]
 jobs += [(data, p) for o in CALL if o != "dotnet" for p in ((o, "dotnet"), ("dotnet", o))]
 jobs += [(login_client, ("python server",))] + [(login_server, (c,)) for c in CALL if c != "dotnet"] + [(transactions, ("python",))]

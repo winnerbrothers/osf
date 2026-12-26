@@ -167,6 +167,58 @@ public static class Osf
     /// <summary><see cref="Decrypt"/> for data that was text.</summary>
     public static string DecryptText(Key key, string? box, string aad = "") => Encoding.UTF8.GetString(Decrypt(key, box, aad));
 
+    private const int Chunk = 65536;
+    private static readonly byte[] FileMagic = "OSFFILE\n"u8.ToArray();
+
+    /// <summary>Encrypt a file of any size with constant memory.</summary>
+    public static void EncryptFile(Key key, string source, string target) => Transform(source, target, (i, o) => EncryptStream(key, i, o));
+    /// <summary>Decrypt what EncryptFile of any language wrote. The target appears only if the whole file is authentic.</summary>
+    public static void DecryptFile(Key key, string source, string target) => Transform(source, target, (i, o) => DecryptStream(key, i, o));
+
+    /// <summary>Reads <paramref name="source"/> to its end.</summary>
+    public static void EncryptStream(Key key, Stream source, Stream target)
+    {
+        var head = Bits.Concat(FileMagic, Bits.Be64((ulong)Bits.Now()), RandomNumberGenerator.GetBytes(16));
+        var k = FileKey(key, head);
+        target.Write(head);
+        Chunks(source, target, Chunk, (iv, b) => Bits.Seal(k, iv, b, head));
+    }
+    /// <summary>Writes only authentic data, but only a normal return proves that the data is complete.</summary>
+    public static void DecryptStream(Key key, Stream source, Stream target)
+    {
+        Need(key);
+        var head = new byte[32];
+        if (source.ReadAtLeast(head, 32, false) != 32 || !head.AsSpan(0, 8).SequenceEqual(FileMagic) || Bits.U64(head, 8) > (1UL << 53) - 1) throw new Rejected("not an OSF file");
+        var k = FileKey(key, head);
+        Chunks(source, target, Chunk + 16, (iv, b) => Bits.Unseal(k, iv, b, head, "wrong key, altered or truncated file"));
+    }
+    private static byte[] FileKey(Key key, byte[] head) => Bits.Hmac(Need(key).StateKey((long)Bits.U64(head, 8)), Bits.Utf8($"OSF|file|{Bits.Hex(head.AsSpan(16))}"));
+    private delegate byte[] Step(byte[] iv, ReadOnlySpan<byte> chunk);
+    private static void Chunks(Stream source, Stream target, int size, Step step)
+    {
+        byte[] cur = new byte[size], next = new byte[size];
+        var n = source.ReadAtLeast(cur, size, false);
+        for (ulong i = 0; ; i++)
+        {
+            var more = n == size ? source.ReadAtLeast(next, size, false) : 0;
+            target.Write(step(Bits.Concat(new byte[3], Bits.Be64(i), [(byte)(more == 0 ? 1 : 0)]), cur.AsSpan(0, n)));
+            if (more == 0) return;
+            (cur, next, n) = (next, cur, more);
+        }
+    }
+    // A temporary file is renamed, so that a failure never leaves partial output.
+    private static void Transform(string source, string target, Action<Stream, Stream> run)
+    {
+        var tmp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(target))!, ".osf-" + Bits.Hex(RandomNumberGenerator.GetBytes(8)));
+        try
+        {
+            using (var i = File.OpenRead(source))
+            using (var o = new FileStream(tmp, FileMode.CreateNew)) run(i, o);
+            File.Move(tmp, target, true);
+        }
+        finally { File.Delete(tmp); }
+    }
+
     private static byte[] DataKey(Key key, long t, byte[] salt) => Bits.Hmac(Need(key).StateKey(t), Bits.Utf8($"OSF|enc|{Bits.Hex(salt)}"));
     private static string[] Parts(string? s, string prefix)
     {

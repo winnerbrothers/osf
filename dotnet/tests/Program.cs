@@ -27,6 +27,11 @@ if (args.Length > 0)
     {
         if (args is ["login", ..]) return await LoginPeer(args);
         if (args.Length == 3) return StorePeer(args);
+        if (args.Length == 4 && args[0] is "enc" or "dec")
+        {
+            try { if (args[0] == "enc") Osf.EncryptFile(args[1], args[2], args[3]); else Osf.DecryptFile(args[1], args[2], args[3]); return 0; }
+            catch (OsfError e) { Console.Error.WriteLine(e.Message); return 1; }
+        }
         if (args.Length == 4) return args[0] is "request" or "admit" ? MeetingPeer(args) : Peer(args);
         Console.Write(args[0].StartsWith('[') ? Call(args[0]) : Fuzz(args[0]));
         return 0;
@@ -100,6 +105,7 @@ Task Data()
     Ok(Osf.Decrypt(key, Osf.Encrypt(key, raw)).AsSpan().SequenceEqual(raw), "bytes round trip");
     var box = Osf.Encrypt(key, "secret", "row 1");
     Ok(Refusal(() => Osf.Decrypt(other, box, "row 1")) == Altered, "wrong key");
+    Files(key, other);
     Ok(Refusal(() => Osf.Decrypt(key, box, "row 2")) == Altered && Refusal(() => Osf.Decrypt(key, box)) == Altered, "wrong aad");
     for (var i = 0; i < box.Length; i++) foreach (var c in "0A.")
         if (box[i] != c) Ok(Refusal(() => Osf.Decrypt(key, box[..i] + c + box[(i + 1)..], "row 1")) is Altered or "malformed", $"altered char {i}");
@@ -651,6 +657,34 @@ static async Task<int> LoginPeer(string[] a)
 }
 
 /// `request|admit key me peer`: one meeting; the accepting side sends the final frame.
+void Files(string key, string other)
+{
+    var dir = Directory.CreateTempSubdirectory("osf-test").FullName;
+    string a = Path.Combine(dir, "a"), b = Path.Combine(dir, "b"), c = Path.Combine(dir, "c");
+    foreach (var n in new[] { 0, 1, 65535, 65536, 65537, 196608, 200_001 })
+    {
+        var data = RandomNumberGenerator.GetBytes(n);
+        File.WriteAllBytes(a, data);
+        Osf.EncryptFile(key, a, b);
+        Osf.DecryptFile(key, b, c);
+        Ok(File.ReadAllBytes(c).AsSpan().SequenceEqual(data), $"file {n}");
+        File.Delete(c);
+        var box = File.ReadAllBytes(b);
+        byte[] flip = [.. box];
+        flip[^1] ^= 1;
+        var i = 0;
+        foreach (var bad in new byte[][] { flip, box[..^1], [.. box, 0], box[..32], box[..31], [], [.. box[..32], .. box] })
+        {
+            File.WriteAllBytes(b, bad);
+            Ok(Refusal(() => Osf.DecryptFile(key, b, c)) != null && !File.Exists(c), $"damaged file {n} {i++}");
+        }
+        Ok(Refusal(() => Osf.DecryptStream(other, new MemoryStream(box), Stream.Null)) != null, "file with another key");
+        if (n > 65536) Ok(Refusal(() => Osf.DecryptStream(key, new MemoryStream(box[..(32 + 65552)]), Stream.Null)) != null, "file cut between chunks");
+    }
+    Ok(Directory.GetFiles(dir).Length == 2, "no temporary file is left");
+    Directory.Delete(dir, true);
+}
+
 static int MeetingPeer(string[] a)
 {
     void Out(byte[] b) { Console.Out.Write(Hex(b) + "\n"); Console.Out.Flush(); }

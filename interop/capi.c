@@ -150,6 +150,36 @@ static void storage(const char *key, const char *key2) {
     OK(!osf_storage_alive(NULL) && osf_storage_head(NULL, ask, 24) == OSF_BAD_ARGUMENT && osf_storage_pack(NULL, ask, 1, 1, reply, 17) == OSF_BAD_ARGUMENT);
     OK(osf_storage_answer(NULL, NULL, ask, 1, reply, sizeof reply) == OSF_BAD_ARGUMENT && osf_visitor_pieces(NULL) == OSF_BAD_ARGUMENT && !osf_visitor_meeting(NULL, key, "a", "b", 1, 1, 0, 0));
 }
+static void files(const char *key, const char *key2) {
+    size_t N = OSF_FILE_CHUNK;
+    uint8_t *head = malloc(OSF_FILE_HEAD), *d = calloc(1, N), *c = malloc(N + 16), *c2 = malloc(16 + 3), *o = malloc(N), *o2 = malloc(3), *none = malloc(1);
+    d[7] = 7;
+    osf_file *f = osf_file_encrypt(key, head);
+    OK(f && osf_file_chunk(f, d, N, 0, c, N + 15) == OSF_TOO_SMALL);
+    OK(osf_file_chunk(f, d, N, 0, c, N + 16) == (int64_t)N + 16 && osf_file_chunk(f, d, 3, 0, c2, 19) == OSF_USAGE && osf_file_chunk(f, d, 3, 1, c2, 19) == 19);
+    OK(osf_file_chunk(f, d, 3, 1, c2, 19) == OSF_USAGE);
+    osf_file_free(f);
+    f = osf_file_decrypt(key, head);
+    OK(f && osf_file_chunk(f, c, N + 16, 0, o, N - 1) == OSF_TOO_SMALL && osf_file_chunk(f, c, N + 16, 0, o, N) == (int64_t)N && !memcmp(o, d, N));
+    OK(osf_file_chunk(f, c2, 19, 1, o2, 2) == OSF_TOO_SMALL && osf_file_chunk(f, c2, 19, 1, o2, 3) == 3 && !memcmp(o2, d, 3));
+    osf_file_free(f);
+    f = osf_file_decrypt(key, head);
+    OK(osf_file_chunk(f, c, N + 16, 1, o, N) == OSF_FORGED && osf_file_chunk(f, c, N + 16, 0, o, N) == OSF_USAGE);       /* cut after the first chunk */
+    osf_file_free(f);
+    f = osf_file_decrypt(key2, head);
+    OK(f && osf_file_chunk(f, c, N + 16, 0, o, N) == OSF_FORGED);
+    osf_file_free(f);
+    f = osf_file_encrypt(key, head);                                                                                      /* an empty file */
+    OK(osf_file_chunk(f, NULL, 0, 1, c2, 16) == 16);
+    osf_file_free(f);
+    f = osf_file_decrypt(key, head);
+    OK(osf_file_chunk(f, c2, 16, 1, none, 0) == 0);
+    osf_file_free(f); osf_file_free(NULL);
+    head[0] ^= 1;
+    OK(!osf_file_decrypt(key, head) && !osf_file_decrypt("osfk_x", head) && !osf_file_encrypt(key, NULL) && !osf_file_encrypt(NULL, head) && !osf_file_decrypt(key, NULL));
+    OK(osf_file_chunk(NULL, d, 1, 1, c2, 19) == OSF_BAD_ARGUMENT);
+    free(head); free(d); free(c); free(c2); free(o); free(o2); free(none);
+}
 int main(void) {
     char *key = malloc(OSF_KEY_SIZE), *key2 = malloc(OSF_KEY_SIZE), *sig = malloc(OSF_SIGNATURE_SIZE), *tag = malloc(OSF_TAG_SIZE);
     OK(strlen(osf_version()) >= 5);
@@ -212,6 +242,7 @@ int main(void) {
     osf_new_key(key2, OSF_KEY_SIZE);
     meetings(key, key2);
     storage(key, key2);
+    files(key, key2);
     free(key); free(key2); free(sig); free(tag);
     printf("%d checks, %d failed\n", n, bad);
     return bad != 0;

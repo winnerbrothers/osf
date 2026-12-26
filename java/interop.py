@@ -146,7 +146,13 @@ def storage(*_):
     return p.stdout.decode().strip()
 
 
-jobs = [(fuzz, "java", "all"), (storage, "java", "all")]
+def files(*_):
+    p = subprocess.run([sys.executable, "files.py", "java", *JAVA], cwd=HERE, capture_output=True, timeout=300)
+    assert p.returncode == 0, p.stdout.decode() + p.stderr.decode()
+    return p.stdout.decode().strip()
+
+
+jobs = [(fuzz, "java", "all"), (storage, "java", "all"), (files, "java", "all")]
 for x in PEER:
     jobs += [(link, *p) for p in dict.fromkeys([("java", x), (x, "java")])]
 for x in MEET:

@@ -33,6 +33,7 @@ Console.WriteLine(Osf.UnlockKey(backup, "a long passphrase") == key);
 ```
 
 A wrong key or altered data throws `Rejected`; its `Reason` says why.
+`Osf.EncryptFile(key, source, target)` and `Osf.DecryptFile` handle files of any size with constant memory.
 
 ## Sign
 
@@ -164,7 +165,7 @@ Build output goes to `~/osfdotnet`, or to `$OSF_DOTNET_OUT`.
 
 ## Limits
 
-Not included: file encryption, the ML-KEM-768 link suite, pairing and HSM keys (use the Python version). This is not a
+Not included: the ML-KEM-768 link suite, pairing and HSM keys (use the Python version). This is not a
 validated cryptographic module and has had no independent security audit. See [SECURITY.md](../SECURITY.md) and the
 [specification](../spec/OSF.md).
 

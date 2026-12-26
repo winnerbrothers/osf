@@ -69,7 +69,7 @@ turned on by the next attempt and is destroyed when the act ends.
 | Device link, X25519 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Device link, X25519 + ML-KEM-768 | ✓ | – | – | – | – | ✓ | – | – |
 | encrypt, decrypt, sign, verify | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| File encryption | ✓ | ✓ | – | ✓ | – | – | – | – |
+| File encryption | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Transactions | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
 | Link monitoring, pairing, HSM | ✓ | – | – | – | – | – | – | – |
 

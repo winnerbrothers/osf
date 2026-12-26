@@ -34,6 +34,16 @@ const [r1, r2] = await Promise.all([srv.login(a), srv.login(a)])
 ok((r1 === null) !== (r2 === null) && await srv.whoami(r1 ?? r2) === '이순신', 'login once')
 ok(await refused(() => srv.enroll('이순신')), 'takeover')
 h = cl.start(); ok(await refused(async () => cl.answer(await new osf.LoginServer(osf.newKey()).challenge(h.user, h.nonce))), 'fake server')
+// ---- files ----
+for (const n of [0, 1, 65535, 65536, 65537, 196608, 17 * 2 ** 20 + 1]) {
+  const data = new Uint8Array(n).map((_, i) => i * 31 >> 3), file = await osf.encryptFile(k, new Blob([data])), back = new Uint8Array(await (await osf.decryptFile(k, file)).arrayBuffer())
+  ok(back.length === n && back.every((x, i) => x === data[i]) && file.size === 32 + n + 16 * Math.max(1, Math.ceil(n / 65536)), 'file ' + n)
+  const b = new Uint8Array(await file.arrayBuffer()), flip = b.slice(); flip[b.length - 1] ^= 1
+  for (const bad of [flip, b.slice(0, -1), new Uint8Array([...b.slice(0, 40), 0]), b.slice(0, 32), b.slice(0, 31), new Uint8Array(0), ...n > 65536 ? [b.slice(0, 32 + 65552)] : []])
+    ok(await refused(() => osf.decryptFile(k, new Blob([bad]))), 'damaged file ' + n)
+  ok(await refused(() => osf.decryptFile(osf.newKey(), file)), 'file with another key')
+}
+
 // a site that forwards every message between the user and the real server
 const bank = new osf.LoginServer(osf.newKey(), undefined, { site: 'https://bank.example' }), bk = await bank.enroll('이순신')
 const via = async (site, opt = { site }) => { const c = new osf.LoginClient('이순신', bk, opt), m = c.start(); return bank.login(await c.answer(await bank.challenge(m.user, m.nonce))) }

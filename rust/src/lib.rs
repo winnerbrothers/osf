@@ -20,6 +20,7 @@
 extern crate alloc;
 
 mod core_;
+mod file;
 mod link;
 mod meeting;
 mod storage;
@@ -27,6 +28,7 @@ mod storage;
 mod ffi;
 
 pub use core_::*;
+pub use file::*;
 pub use link::*;
 pub use meeting::*;
 pub use storage::*;

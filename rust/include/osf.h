@@ -6,7 +6,7 @@
  * PolyForm Noncommercial 1.0.0; commercial use needs a separate licence (LICENSE-COMMERCIAL.md).
  *
  * Functions return the number of bytes written (without the final NUL), or a negative error code.
- * One thread at a time per osf_link, osf_meeting, osf_storage and osf_visitor: with two, two messages or pieces could be encrypted with
+ * One thread at a time per osf_file, osf_link, osf_meeting, osf_storage and osf_visitor: with two, two messages or pieces could be encrypted with
  * the same key, which reveals them.
  * Strings are NUL-terminated UTF-8. `aad` and `purpose` must be the same on both sides; use "" for no aad.
  */
@@ -39,6 +39,20 @@ int64_t osf_sign(const char *key, const uint8_t *data, size_t len, const char *p
 int64_t osf_verify(const char *key, const uint8_t *data, size_t len, const char *token, const char *purpose, int64_t max_age_ms);
 int64_t osf_encrypt(const char *key, const uint8_t *data, size_t len, const char *aad, char *out, size_t cap);
 int64_t osf_decrypt(const char *key, const char *box, const char *aad, uint8_t *out, size_t cap);
+
+/*
+ * Files of any size. The program reads and writes: the file is the head and then every chunk. `last` is 1 for the chunk that ends the
+ * file; read ahead to know it. When decrypting, only the success of the last chunk proves that the file is complete: write to a
+ * temporary file and rename it. NULL: bad arguments or not an OSF file.
+ */
+typedef struct osf_file osf_file;
+#define OSF_FILE_HEAD 32
+#define OSF_FILE_CHUNK 65536                              /* bytes of data in every chunk but the last, which may be shorter */
+osf_file *osf_file_encrypt(const char *key, uint8_t head[OSF_FILE_HEAD]);                                /* writes the head */
+osf_file *osf_file_decrypt(const char *key, const uint8_t head[OSF_FILE_HEAD]);                          /* reads the head */
+/* len: OSF_FILE_CHUNK, or OSF_FILE_CHUNK + 16 when decrypting. cap: len + 16, or len - 16 when decrypting. */
+int64_t osf_file_chunk(osf_file *f, const uint8_t *data, size_t len, int32_t last, uint8_t *out, size_t cap);
+void osf_file_free(osf_file *f);
 
 /* Device link, suite X25519. One thread at a time per link. max_rtt_ms = 0: no limit. NULL on bad arguments. */
 typedef struct osf_link osf_link;

@@ -5,7 +5,7 @@
 //! Rights: Winner Brothers Group · Applicant: LEE Junghoon · Inventors: LEE Junghoon, CHOI Jong Wook, NOH Taegyeong ·
 
 //! C ABI, declared in `include/osf.h`.
-use crate::{now, os_random, Error, Key, Link, LinkOptions, Meeting, MeetingOptions, StoragePlanet, Visitor, PIECE};
+use crate::{now, os_random, Error, FileCipher, Key, Link, LinkOptions, Meeting, MeetingOptions, StoragePlanet, Visitor, FILE_HEAD, PIECE};
 use core::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -247,6 +247,40 @@ pub unsafe extern "C" fn osf_meeting_end(m: *mut Meeting) { if let Some(m) = m.a
 /// `m` is NULL or comes from [`osf_meeting_request`] or [`osf_meeting_accept`], and is not used afterwards.
 #[no_mangle]
 pub unsafe extern "C" fn osf_meeting_free(m: *mut Meeting) { if !m.is_null() { drop(Box::from_raw(m)) } }
+
+/// # Safety
+/// See [`osf_new_key`]. `head` points to [`FILE_HEAD`] writable bytes. Free the result with [`osf_file_free`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_file_encrypt(key: *const c_char, head: *mut u8) -> *mut FileCipher {
+    boxed(|| {
+        if head.is_null() { return Err(E(BAD_ARG)) }
+        let f = FileCipher::encrypt(&Key::parse(s(key)?)?, now(), &mut os_random);
+        core::ptr::copy_nonoverlapping(f.head().as_ptr(), head, FILE_HEAD);
+        Ok(f)
+    })
+}
+/// # Safety
+/// See [`osf_new_key`]. `head` points to [`FILE_HEAD`] readable bytes. Free the result with [`osf_file_free`].
+#[no_mangle]
+pub unsafe extern "C" fn osf_file_decrypt(key: *const c_char, head: *const u8) -> *mut FileCipher {
+    boxed(|| Ok(FileCipher::decrypt(&Key::parse(s(key)?)?, bytes(head, FILE_HEAD)?)?))
+}
+/// # Safety
+/// `f` comes from [`osf_file_encrypt`] or [`osf_file_decrypt`] and is used by one thread at a time; `data` points to `len` readable and
+/// `out` to `cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn osf_file_chunk(f: *mut FileCipher, data: *const u8, len: usize, last: i32, out: *mut u8, cap: usize) -> i64 {
+    guard(|| {
+        let (f, d) = (f.as_mut().ok_or(E(BAD_ARG))?, bytes(data, len)?);
+        if out.is_null() { return Err(E(BAD_ARG)) }
+        if len <= crate::FILE_CHUNK + 16 && cap < f.result_len(len) { return Err(E(TOO_SMALL)) }       // checked first: a retry must stay possible
+        put(&f.chunk(d, last != 0)?, out, cap, false)
+    })
+}
+/// # Safety
+/// `f` is NULL or comes from [`osf_file_encrypt`] or [`osf_file_decrypt`], and is not used afterwards.
+#[no_mangle]
+pub unsafe extern "C" fn osf_file_free(f: *mut FileCipher) { if !f.is_null() { drop(Box::from_raw(f)) } }
 
 /// # Safety
 /// See [`osf_new_key`]. Free the result with [`osf_storage_free`].

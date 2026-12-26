@@ -150,6 +150,22 @@ const box = await osf.encrypt(key, 'salary 5000', 'row 17')
 console.assert(await osf.decryptText(key, box, 'row 17') === 'salary 5000')
 ```
 
+Files are written in one format, which every language reads:
+
+| | Encrypt a file | Decrypt a file |
+|---|---|---|
+| Python | `encrypt_file(key, src, dst)` | `decrypt_file(key, src, dst)` |
+| PHP | `osf_encrypt_file($key, $src, $dst)` | `osf_decrypt_file($key, $src, $dst)` |
+| JavaScript | `await encryptFile(key, blob)` | `await decryptFile(key, blob)` |
+| Java | `Osf.encryptFile(key, source, target)` | `Osf.decryptFile(key, source, target)` |
+| C# | `Osf.EncryptFile(key, source, target)` | `Osf.DecryptFile(key, source, target)` |
+| Go | `osf.EncryptFile(key, source, target)` | `osf.DecryptFile(key, source, target)` |
+| Rust | `FileCipher::encrypt(&key, now, rng)` `.head()` `.chunk(data, last)` | `FileCipher::decrypt(&key, head)` `.chunk(data, last)` |
+| C | `osf_file_encrypt` `osf_file_chunk` | `osf_file_decrypt` `osf_file_chunk` |
+
+The target file appears only when the whole source is authentic. In JavaScript a file is a `Blob` or `File`; in Node.js `await openAsBlob(path)`
+gives one. In Rust and C the program reads and writes the chunks itself and must not use the output before the last chunk succeeded.
+
 The time of encryption is visible in the result. The length of the data is visible too.
 
 ## Sign and verify
