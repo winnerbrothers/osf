@@ -3,18 +3,21 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import * as osf from '../../js/osf.js'                    // in your own project: import * as osf from 'planet-osf'
 
-const PORT = +(process.env.PORT ?? 8423), LIFE = 30_000
+const PORT = +(process.env.PORT ?? 8423), LIFE = 30_000, MOST = 10_000
+const SITE = process.env.OSF_SITE ?? `http://localhost:${PORT}`, SECURE = SITE.startsWith('https:') ? '; Secure' : ''
 const FILES = { '/': ['text/html', '../web/login.html'], '/osf.js': ['text/javascript', '../../js/osf.js'] }
 
 // OSF_SITE is the address users type, e.g. https://example.com. It stops a site that relays logins to this server.
 // The master key encrypts all user keys. In production set OSF_MASTER_KEY and give LoginServer a store over your database.
-const srv = new osf.LoginServer(process.env.OSF_MASTER_KEY ?? osf.newKey(), undefined, { site: process.env.OSF_SITE ?? `http://localhost:${PORT}` })
+const srv = new osf.LoginServer(process.env.OSF_MASTER_KEY ?? osf.newKey(), undefined, { site: SITE })
+// A real site also needs a limit on the number of requests per address, and its own check of who may sign up.
 
 const meetings = new Map()                                // number -> { m, end }; one server process keeps them
 
-/** One message of a login; a login takes four calls. */
-async function meet({ user, id, m: message }) {
+/** One message of a login; a login takes four calls. `old`: the session this browser had. */
+async function meet({ user, id, m: message }, old) {
   for (const [k, v] of meetings) if (Date.now() > v.end) meetings.delete(k)
+  if (!id && meetings.size >= MOST) return [503, { error: '잠시 후 다시 시도하세요' }]
   const m = id ? meetings.get(id)?.m : await srv.meet(user)
   meetings.delete(id)                                     // taken out: one call at a time
   if (!m) throw new osf.Rejected('the planets are gone')
@@ -26,6 +29,7 @@ async function meet({ user, id, m: message }) {
   }
   const token = await srv.session(m)
   if (!token) throw new osf.Rejected('key replaced')
+  await srv.logout(old)
   return [200, { m: osf.toHex(await m.finish()) }, token]  // both planets are gone
 }
 
@@ -45,7 +49,7 @@ async function post(req) {
     const d = await body(req)
     switch (req.url) {
       case '/enroll': return [200, { key: await srv.enroll(d.user) }]
-      case '/meet': return await meet(d)
+      case '/meet': return await meet(d, sid)
       case '/me': return [200, { user: await srv.whoami(sid) }]
       case '/logout': await srv.logout(sid); return [200, {}, '']
       default: return [404, { error: 'not found' }]
@@ -66,8 +70,7 @@ createServer(async (req, res) => {
       return res.writeHead(200, { 'content-type': f[0] + '; charset=utf-8' }).end(await readFile(new URL(f[1], import.meta.url)))
     }
     const [code, answer, cookie] = req.method === 'POST' ? await post(req) : [405, { error: 'method' }]
-    // add "; Secure" when served over https
-    res.writeHead(code, { 'content-type': 'application/json', ...cookie !== undefined && { 'set-cookie': `sid=${cookie}; HttpOnly; SameSite=Strict; Path=/` } })
+    res.writeHead(code, { 'content-type': 'application/json', ...cookie !== undefined && { 'set-cookie': `sid=${cookie}; HttpOnly; SameSite=Strict; Path=/${SECURE}` } })
     res.end(JSON.stringify(answer))
   } catch (e) {
     console.error(e)

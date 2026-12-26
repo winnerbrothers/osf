@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -33,8 +34,8 @@ SITES = {
 
 
 class Browser:
-    def __init__(self, site):
-        self.site, self.sid = site, None
+    def __init__(self, site, https=False):
+        self.site, self.sid, self.https = site, None, https
 
     def post(self, path, body, ctype="application/json"):
         """Status and decoded answer. Keeps the session cookie like a browser."""
@@ -46,6 +47,7 @@ class Browser:
             return e.code, None
         for c in r.headers.get_all("set-cookie") or []:
             assert "httponly" in c.lower() and "samesite=strict" in c.lower(), c
+            assert ("secure" in c.lower()) == self.https, c
             self.sid = "" if "max-age=0" in c.lower() else c.split(";")[0].partition("=")[2]
         return r.status, json.loads(r.read())
 
@@ -87,8 +89,33 @@ def check(site):
                        ("/meet", {"user": user, "m": "00"}), ("/meet", {"user": user, "id": "x", "m": "00"}), ("/meet", {"user": "a|b", "m": "00"}), ("/no", {})):
         assert 400 <= b.post(path, body)[0] < 500, (path, body, b.post(path, body)[0])
     assert b.post("/enroll", b"user=x", "application/x-www-form-urlencoded")[0] == 415, "form of another site"
+    old = b.sid
+    assert b.login(user, key)[0] == 200 and b.sid != old and me(b) == user, "second login"
+    thief.sid = old
+    assert me(thief) is None, "the old session is still open"
     b.post("/logout", {})
     assert not b.sid and me(b) is None, "logout"
+
+
+def hostile_sizes(port, sizes):
+    """A negative or too large length must not make the server read for ever, and a slow client must be cut off."""
+    for size in sizes:
+        with socket.create_connection(("localhost", port), 20) as c:
+            c.sendall(b"POST /me HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: " + size + b"\r\n\r\n" + b" " * 20_000)
+            c.settimeout(20)
+            try:
+                got = c.recv(100)
+            except ConnectionError:
+                got = b""
+            assert b" 200 " not in got, (size, got)
+
+
+def behind_tls(site):
+    """The program itself sees http, but users come through https."""
+    b = Browser(site, https=True)
+    key = b.post("/enroll", {"user": "김좌진"})[1]["key"]
+    assert b.login("김좌진", key, "https://example.com")[0] == 200 and b.sid, "login behind a proxy"
+    assert b.login("김좌진", key)[0] == 401, "another site"
 
 
 failed = 0
@@ -102,14 +129,23 @@ for i, name in enumerate(sys.argv[1:] or SITES):
     try:
         for c in build:
             subprocess.run(c, cwd=ROOT / where, check=True, stdout=log, stderr=log, timeout=300)
-        p = subprocess.Popen([x.format(port=port) if x.startswith("localhost") else x for x in run], cwd=ROOT / where, env=env, stdout=log, stderr=log, start_new_session=True)
-        for _ in range(200):
-            try:
-                urllib.request.urlopen(f"http://localhost:{port}/", timeout=5).close()
-                break
-            except OSError:
-                time.sleep(.1)
-        check(f"http://localhost:{port}")
+        for https in (False, True):
+            if https:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait(10)
+                env["OSF_SITE"] = "https://example.com"
+            p = subprocess.Popen([x.format(port=port) if x.startswith("localhost") else x for x in run], cwd=ROOT / where, env=env, stdout=log, stderr=log, start_new_session=True)
+            for _ in range(200):
+                try:
+                    urllib.request.urlopen(f"http://localhost:{port}/", timeout=5).close()
+                    break
+                except OSError:
+                    time.sleep(.1)
+            if https:
+                behind_tls(f"http://localhost:{port}")
+            else:
+                check(f"http://localhost:{port}")
+                hostile_sizes(int(port), (b"-1",) if name == "php" else (b"-1", b"99999999"))     # php -S waits for all of it; a real web server has limits
         print("ok  ", name)
     except Exception as e:
         failed += 1

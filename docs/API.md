@@ -274,6 +274,9 @@ For both kinds of login:
 - Keep the master key out of the database, for example in an environment variable or an HSM.
 - Use https. Put the session token in a cookie marked `HttpOnly; Secure; SameSite=Strict`.
 - Limit the request rate per address in your web server; the library does not.
+- `enroll` accepts every text without `|` and line breaks, up to 128 characters. Names that look the same can still be different names, for
+  example with an invisible character. Decide at sign-up which characters you allow, and normalise names (NFC).
+- Behind a proxy that ends TLS, set the `Secure` flag of the cookie from your configuration: your program itself sees only http.
 - A lost device means a lost key. Plan how a user proves who they are before you `remove` and `enroll` them again.
 
 ## Device link

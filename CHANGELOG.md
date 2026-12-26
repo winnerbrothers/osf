@@ -16,6 +16,9 @@ Formats are unchanged. Two checks are stricter: the names that `enroll` accepts,
 - A storage planet in memory also counts its life on the monotonic clock, refuses fractions and names that a meeting cannot use, and cannot
   be copied (Python, PHP). `php/osf.php`: a `Channel` cannot be cloned.
 - Example login sites for Node.js, Java, Go and C#, next to those for Python and PHP. `tools/test_sites.py` runs and attacks all six.
+- The example sites end the old session on a new login, set `Secure` from the configured address, close slow connections and limit open meetings.
+  The PHP example no longer takes a directory in `/tmp` that belongs to somebody else; the Python example refused no negative length (both also
+  in 0.3.2). `FileStore` (PHP) refuses a directory that everybody can write to.
 - `formal/`: machine-checked models of the meeting and the login for ProVerif. `tools/compare.py`: one act by OSF, TLS 1.3 and Noise.
 - `Channel.close` now also forgets both planets, and a `Link` does not keep them after the handshake.
 - `enroll` (all six languages) refuses names that a login by meeting cannot use: `|`, line breaks, more than 128 characters.

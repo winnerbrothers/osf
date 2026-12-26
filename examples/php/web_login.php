@@ -19,19 +19,31 @@ function reply(int $code, array|stdClass $body): never
 }
 if (!str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/json')) reply(415, ['error' => 'json only']);
 
-// Outside the web root. In production set OSF_MASTER_KEY, or use new OSF\PdoStore($pdo) with your database.
-$dir = getenv('OSF_DIR') ?: sys_get_temp_dir() . '/osf-login-example';
-$store = new OSF\FileStore($dir);
-if (!$master = getenv('OSF_MASTER_KEY')) {
+// The master key encrypts all user keys; keep it apart from them. OSF_DIR is a directory outside the web root that only the web server
+// can open. With a database use new OSF\PdoStore($pdo) instead of FileStore.
+[$dir, $master] = [getenv('OSF_DIR'), getenv('OSF_MASTER_KEY')];
+if (!$dir || !$master) {
+    if (PHP_SAPI !== 'cli-server') { error_log('set OSF_DIR and OSF_MASTER_KEY'); reply(500, ['error' => 'not configured']); }
+    // Only for trying it out with php -S: a directory in /tmp, which must be ours and closed to others.
+    $dir = $dir ?: sys_get_temp_dir() . '/osf-login-example-' . get_current_user();
+    if (!is_dir($dir)) @mkdir($dir, 0700);
+    if (function_exists('posix_geteuid') && (fileperms($dir) & 077 || fileowner($dir) !== posix_geteuid() || is_link($dir))) reply(500, ['error' => "$dir belongs to somebody else"]);
     $f = "$dir/master.key";
-    if (!is_file($f)) { file_put_contents($f, osf_new_key()); chmod($f, 0600); }
-    $master = file_get_contents($f);
+    if (!is_file($f)) {                                        // link() fails if another request was first, so there is only one key
+        file_put_contents($t = tempnam($dir, 'key'), osf_new_key());
+        @link($t, $f);
+        unlink($t);
+    }
+    $master = $master ?: file_get_contents($f);
 }
+$store = new OSF\FileStore($dir);
 // The address users type, e.g. https://example.com. It stops a site that relays logins to this server.
-$srv = new OSF\LoginServer($master, $store, site: getenv('OSF_SITE') ?: 'http://localhost:8422');
+// A real site also needs a limit on the number of requests per address, and its own check of who may sign up.
+$site = getenv('OSF_SITE') ?: 'http://localhost:8422';
+$srv = new OSF\LoginServer($master, $store, site: $site);
 $d = json_decode(file_get_contents('php://input', length: 10000), true);
 $sid = $_COOKIE['sid'] ?? null;
-$cookie = fn(string $v) => setcookie('sid', $v, ['httponly' => true, 'samesite' => 'Strict', 'path' => '/', 'secure' => !empty($_SERVER['HTTPS'])]);
+$cookie = fn(string $v) => setcookie('sid', $v, ['httponly' => true, 'samesite' => 'Strict', 'path' => '/', 'secure' => str_starts_with($site, 'https:')]);
 try {
     switch ($path) {
         case '/enroll':
@@ -43,6 +55,7 @@ try {
             $out = $m->step($msg);
             if ($out !== null) reply(200, ['id' => $srv->hold($m), 'm' => bin2hex($out)]);
             $token = $srv->session($m) ?? reply(401, ['error' => '로그인이 거부되었습니다']);
+            $srv->logout($sid);                                 // the session this browser had
             $cookie($token);
             reply(200, ['m' => bin2hex($m->finish())]);         // both planets are gone
         case '/me': reply(200, ['user' => $srv->whoami($sid)]);

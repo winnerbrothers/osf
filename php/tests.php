@@ -59,6 +59,8 @@ $e = null; try { osf_encrypt_file($k, "$dir/a", "$dir/folder"); } catch (OSF\Osf
 ok($e !== null && !glob("$dir/.osf-*"), 'a target that cannot be written');
 unlink("$dir/a");
 rmdir("$dir/folder");
+mkdir("$dir/open"); chmod("$dir/open", 0777); $e = null; try { new FileStore("$dir/open"); } catch (OSF\OsfException $e) {}
+ok($e !== null || DIRECTORY_SEPARATOR !== '/', 'a store that everybody can write to'); rmdir("$dir/open");
 $stores = ['files' => new FileStore("$dir/store")];
 if (extension_loaded('pdo_sqlite')) $stores['sqlite'] = new PdoStore(new PDO('sqlite::memory:'));
 foreach (['mysql', 'pgsql'] as $db) if ($dsn = getenv('OSF_DB_' . strtoupper($db))) {      // "dsn|user|password"

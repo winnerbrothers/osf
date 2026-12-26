@@ -369,6 +369,7 @@ final class FileStore implements Store
     public function __construct(private readonly string $dir)
     {
         if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) throw new OsfException("cannot create {$dir}");
+        if (DIRECTORY_SEPARATOR === '/' && fileperms($dir) & 02) throw new OsfException("everybody can write to {$dir}");       // and so make sessions
     }
 
     private function path(string $kind, string $id): string { return "{$this->dir}/{$kind}-" . hash('sha256', $id); }

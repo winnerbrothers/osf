@@ -17,7 +17,10 @@ import (
 	osf "github.com/winnerbrothers/osf/go"
 )
 
-const life = 30 * time.Second
+const (
+	life = 30 * time.Second
+	most = 10_000 // open meetings
+)
 
 type open struct {
 	m   *osf.Meeting
@@ -29,6 +32,7 @@ var (
 	mu       sync.Mutex
 	meetings = map[string]open{} // one server process keeps them
 	errGone  = errors.New("the planets are gone")
+	errBusy  = errors.New("too many open meetings")
 )
 
 func env(name, other string) string {
@@ -38,8 +42,9 @@ func env(name, other string) string {
 	return other
 }
 
-// take returns a meeting and removes it from the map, so that only one call at a time can use it.
-func take(id string) *osf.Meeting {
+// take returns a meeting and removes it from the map, so that only one call at a time can use it. Without an id it only checks that
+// there is room for a new one.
+func take(id string) (*osf.Meeting, error) {
 	mu.Lock()
 	defer mu.Unlock()
 	for k, o := range meetings {
@@ -47,9 +52,18 @@ func take(id string) *osf.Meeting {
 			delete(meetings, k)
 		}
 	}
+	if id == "" {
+		if len(meetings) >= most {
+			return nil, errBusy
+		}
+		return nil, nil
+	}
 	o := meetings[id]
 	delete(meetings, id)
-	return o.m
+	if o.m == nil {
+		return nil, errGone
+	}
+	return o.m, nil
 }
 
 type message struct {
@@ -60,14 +74,12 @@ type message struct {
 
 // meet handles one message of a login; a login takes four calls. The session is empty until the last one.
 func meet(in message) (out message, session string, err error) {
-	m := take(in.ID)
-	if in.ID == "" {
-		if m, err = srv.Meet(in.User, "login"); err != nil {
-			return
-		}
+	m, err := take(in.ID)
+	if err == nil && m == nil {
+		m, err = srv.Meet(in.User, "login")
 	}
-	if m == nil {
-		return out, "", errGone
+	if err != nil {
+		return
 	}
 	msg, err := hex.DecodeString(in.M)
 	if err != nil {
@@ -103,8 +115,8 @@ func fail(w http.ResponseWriter, code int, text string) {
 	answer(w, code, map[string]string{"error": text})
 }
 
-func cookie(w http.ResponseWriter, session string) { // add Secure when served over https
-	http.SetCookie(w, &http.Cookie{Name: "sid", Value: session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+func cookie(w http.ResponseWriter, session string) {
+	http.SetCookie(w, &http.Cookie{Name: "sid", Value: session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: strings.HasPrefix(srv.Site, "https:")})
 }
 
 func post(path string, f func(w http.ResponseWriter, in message, sid string)) {
@@ -139,6 +151,7 @@ func main() {
 	srv = osf.NewLoginServer(master, nil)
 	srv.Site = env("OSF_SITE", "http://localhost:"+port) // the address users type; stops a site that relays logins to this server
 
+	// A real site also needs a limit on the number of requests per address, and its own check of who may sign up.
 	for path, file := range map[string]string{"/{$}": "../examples/web/login.html", "/osf.js": "../js/osf.js"} {
 		http.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, file) })
 	}
@@ -152,13 +165,18 @@ func main() {
 			answer(w, http.StatusOK, map[string]string{"key": key.Text()})
 		}
 	})
-	post("/meet", func(w http.ResponseWriter, in message, _ string) {
+	post("/meet", func(w http.ResponseWriter, in message, old string) {
 		out, session, err := meet(in)
+		if errors.Is(err, errBusy) {
+			fail(w, http.StatusServiceUnavailable, "잠시 후 다시 시도하세요")
+			return
+		}
 		if err != nil {
 			fail(w, http.StatusUnauthorized, "로그인이 거부되었습니다")
 			return
 		}
 		if session != "" {
+			srv.Logout(old) // the session this browser had
 			cookie(w, session)
 		}
 		answer(w, http.StatusOK, out)
@@ -176,5 +194,6 @@ func main() {
 		answer(w, http.StatusOK, struct{}{})
 	})
 	fmt.Printf("http://localhost:%s  (Ctrl+C to stop)\n", port)
-	log.Fatal(http.ListenAndServe("127.0.0.1:"+port, nil))
+	web := http.Server{Addr: "127.0.0.1:" + port, ReadTimeout: 10 * time.Second, IdleTimeout: time.Minute} // slow clients hold nothing for long
+	log.Fatal(web.ListenAndServe())
 }

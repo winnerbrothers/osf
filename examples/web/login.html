@@ -21,7 +21,7 @@ const post = async (path, body = {}) => {
   if (!r.ok) throw new Error((await r.json()).error)
   return r.json()
 }
-const on = (id, f) => { $(id).onclick = () => f($('user').value).then(log, e => log('실패: ' + e.message)) }
+const on = (id, f) => { $(id).onclick = () => f($('user').value.normalize('NFC').trim()).then(log, e => log('실패: ' + e.message)) }
 on('join', async user => {
   const { key } = await post('/enroll', { user })
   await (await osf.Key.parse(key)).save(user)               // stored so that scripts cannot read it back

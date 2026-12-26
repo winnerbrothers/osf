@@ -3,12 +3,15 @@ using System.Collections.Concurrent;
 using PlanetOsf;
 
 var port = Environment.GetEnvironmentVariable("PORT") ?? "8426";
+var site = Environment.GetEnvironmentVariable("OSF_SITE") ?? $"http://localhost:{port}";
 var life = TimeSpan.FromSeconds(30);
+const int Most = 10_000;
 
 // OSF_SITE is the address users type, e.g. https://example.com. It stops a site that relays logins to this server.
 // The master key encrypts all user keys. In production set OSF_MASTER_KEY and give LoginServer an IStore over your database.
 var server = new LoginServer(Environment.GetEnvironmentVariable("OSF_MASTER_KEY") ?? Osf.NewKey(),
-    site: Environment.GetEnvironmentVariable("OSF_SITE") ?? $"http://localhost:{port}");
+    site: site);
+// A real site also needs a limit on the number of requests per address, and its own check of who may sign up.
 var meetings = new ConcurrentDictionary<string, (Meeting Meeting, DateTime End)>();      // one server process keeps them
 
 var builder = WebApplication.CreateBuilder();
@@ -22,8 +25,8 @@ app.MapGet("/", () => Results.File(Path.Combine(root, "examples", "web", "login.
 app.MapGet("/osf.js", () => Results.File(Path.Combine(root, "js", "osf.js"), "text/javascript; charset=utf-8"));
 
 static IResult Error(int code, string text) => Results.Json(new { error = text }, statusCode: code);
-static void Cookie(HttpContext web, string session) =>
-    web.Response.Cookies.Append("sid", session, new() { HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/", Secure = web.Request.IsHttps });
+void Cookie(HttpContext web, string session) =>
+    web.Response.Cookies.Append("sid", session, new() { HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/", Secure = site.StartsWith("https:") });
 
 // A request body that is not JSON is refused before these functions run, which keeps other sites' forms out.
 app.MapPost("/enroll", async (Message d) =>
@@ -37,6 +40,7 @@ app.MapPost("/enroll", async (Message d) =>
 app.MapPost("/meet", async (Message d, HttpContext web) =>
 {
     foreach (var (k, v) in meetings) if (DateTime.UtcNow > v.End) meetings.TryRemove(k, out _);
+    if (d.Id == null && meetings.Count >= Most) return Error(503, "잠시 후 다시 시도하세요");
     try
     {
         Meeting? m = d.Id == null ? await server.MeetAsync(d.User) : meetings.TryRemove(d.Id, out var o) ? o.Meeting : null;    // taken out: one call at a time
@@ -48,6 +52,7 @@ app.MapPost("/meet", async (Message d, HttpContext web) =>
             return Results.Json(new { id = number, m = Convert.ToHexString(reply).ToLowerInvariant() });
         }
         if (await server.SessionAsync(m) is not { } session) return Error(401, "로그인이 거부되었습니다");
+        await server.LogoutAsync(web.Request.Cookies["sid"]);                            // the session this browser had
         Cookie(web, session);
         return Results.Json(new { m = Convert.ToHexString(m.Finish()).ToLowerInvariant() });       // both planets are gone
     }

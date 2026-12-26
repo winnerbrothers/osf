@@ -2,6 +2,7 @@
 import json
 import os
 import secrets
+import sys
 import threading
 import time
 from http.cookies import SimpleCookie
@@ -17,18 +18,26 @@ PORT = int(os.environ.get("PORT", 8421))
 
 # OSF_SITE is the address users type, e.g. https://example.com. It stops a site that relays logins to this server.
 # The master key encrypts all user keys. In production set OSF_MASTER_KEY; do not keep it next to the database.
-srv = osf.LoginServer(os.environ.get("OSF_MASTER_KEY") or osf.new_key(), os.environ.get("OSF_DB", ":memory:"),
-                      site=os.environ.get("OSF_SITE", f"http://localhost:{PORT}"))
+if os.environ.get("OSF_DB") and not os.environ.get("OSF_MASTER_KEY"):
+    sys.exit("OSF_DB needs OSF_MASTER_KEY: with a new master key at every start the stored user keys could not be read again")
+SITE = os.environ.get("OSF_SITE", f"http://localhost:{PORT}")
+srv = osf.LoginServer(os.environ.get("OSF_MASTER_KEY") or osf.new_key(), os.environ.get("OSF_DB", ":memory:"), site=SITE)
 
 
-MEETINGS, LOCK, LIFE = {}, threading.Lock(), 30          # number -> (meeting, end); one server process keeps them
+MEETINGS, LOCK, LIFE, MOST = {}, threading.Lock(), 30, 10_000          # number -> (meeting, end); one server process keeps them
 
 
-def meet(d):
-    """One message of a login; a login takes four calls. Returns status, body, content type and cookie."""
+class Busy(Exception):
+    pass
+
+
+def meet(d, old):
+    """One message of a login; a login takes four calls. Returns status, body, content type and cookie. `old`: the session this browser had."""
     with LOCK:
         for i in [i for i, (_, end) in MEETINGS.items() if time.monotonic() > end]:
             del MEETINGS[i]
+        if not d.get("id") and len(MEETINGS) >= MOST:
+            raise Busy
         m = MEETINGS.pop(d["id"], (None,))[0] if d.get("id") else srv.meet(d["user"])      # taken out: one call at a time
         if m is None:
             raise osf.Rejected("the planets are gone")
@@ -41,15 +50,19 @@ def meet(d):
     token = srv.session(m)
     if token is None:
         raise osf.Rejected("key replaced")
+    srv.logout(old)
     return 200, {"m": m.finish().hex()}, "application/json", token      # both planets are gone
 
 
+# A real site also needs a limit on the number of requests per address, and its own check of who may sign up.
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10                                       # seconds without data before a connection is closed
+
     def reply(self, code, body, ctype="application/json", cookie=None):
         self.send_response(code)
         self.send_header("content-type", ctype + "; charset=utf-8")
-        if cookie is not None:                         # add "; Secure" when served over https
-            self.send_header("set-cookie", f"sid={cookie}; HttpOnly; SameSite=Strict; Path=/")
+        if cookie is not None:
+            self.send_header("set-cookie", f"sid={cookie}; HttpOnly; SameSite=Strict; Path=/" + "; Secure" * SITE.startswith("https:"))
         self.end_headers()
         self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
 
@@ -63,11 +76,14 @@ class Handler(BaseHTTPRequestHandler):
         c = SimpleCookie(self.headers.get("cookie", "")).get("sid")
         sid = c.value if c else None
         try:
-            d = json.loads(self.rfile.read(min(int(self.headers.get("content-length", 0)), 10_000)))
+            size = int(self.headers.get("content-length", 0))
+            if not 0 <= size <= 10_000:
+                raise ValueError("too long")
+            d = json.loads(self.rfile.read(size))
             if self.path == "/enroll":
                 self.reply(200, {"key": srv.enroll(d["user"])})
             elif self.path == "/meet":
-                self.reply(*meet(d))
+                self.reply(*meet(d, sid))
             elif self.path == "/me":
                 self.reply(200, {"user": srv.whoami(sid)})
             elif self.path == "/logout":
@@ -77,6 +93,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(404, {"error": "not found"})
         except osf.Rejected:
             self.reply(401, {"error": "로그인이 거부되었습니다"})
+        except Busy:
+            self.reply(503, {"error": "잠시 후 다시 시도하세요"})
         except osf.AlreadyEnrolled:
             self.reply(409, {"error": "이미 있는 아이디입니다"})
         except (osf.OsfError, ValueError, KeyError, TypeError, AttributeError):
