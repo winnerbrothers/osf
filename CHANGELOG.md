@@ -6,9 +6,12 @@ Formats are unchanged. Two checks are stricter: the names that `enroll` accepts,
 
 - `Meeting` (Python, PHP, JavaScript, Java, .NET, Go, Rust, C): two planets made for one act and destroyed when it is done. Specification,
   section 10.
-- `StoragePlanet`, `Visitor`, `Space` (Python, JavaScript): data with a limited life and a set capacity. Section 11.
+- `StoragePlanet`, `Visitor` (all eight languages) and `Space` (all but Rust and C): data with a limited life and a set capacity. A
+  planet saved in one language can be loaded in another. Section 11.
 - `LoginServer.meet`, `holds`, `session` (Python, PHP, JavaScript, Java, .NET, Go): login and other acts of a user as meetings. The example sites use
   them.
+- A storage planet in memory also counts its life on the monotonic clock, refuses fractions and names that a meeting cannot use, and cannot
+  be copied (Python, PHP). `php/osf.php`: a `Channel` cannot be cloned.
 - Example login sites for Node.js, Java, Go and C#, next to those for Python and PHP. `tools/test_sites.py` runs and attacks all six.
 - `formal/`: machine-checked models of the meeting and the login for ProVerif. `tools/compare.py`: one act by OSF, TLS 1.3 and Noise.
 - `Channel.close` now also forgets both planets, and a `Link` does not keep them after the handshake.

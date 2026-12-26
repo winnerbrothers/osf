@@ -1,5 +1,7 @@
+import copy
 import io
 import os
+import pickle
 import time
 import unittest
 from unittest import mock
@@ -268,6 +270,24 @@ class TestStorage(unittest.TestCase):
         q = osf.StoragePlanet.load(self.k, self.p.save(self.k))
         with self.assertRaisesRegex(OsfError, "already"):
             q.pack(io.BytesIO(b"x"), io.BytesIO())
+
+    def test_no_second_copy_with_the_same_keys(self):
+        for copy_it in (copy.copy, copy.deepcopy, pickle.dumps):
+            with self.assertRaisesRegex(OsfError, "copied"):
+                copy_it(osf.StoragePlanet(10, 1000, "ET"))
+
+    def test_whole_numbers_and_names(self):
+        p = osf.StoragePlanet(1e3, 8 * 3600 * 1e3, "ET")
+        p.pack(io.BytesIO(b"x"), io.BytesIO())
+        self.assertIn("[1000, 28800000, ", osf.decrypt_text(self.k, p.save(self.k), "storage-planet"))
+        for a in ((-1, 1, "ET"), (1.5, 1, "ET"), (1, 0.5, "ET"), (1, float("inf"), "ET"), (float("nan"), 1, "ET"), (1, 1, ""), (1, 1, "a|b"),
+                  (1, 1, "a\nb"), (1, 1, "\ud800"), (1 << 53, 1, "ET")):
+            with self.assertRaises(ValueError):
+                osf.StoragePlanet(*a)
+
+    def test_clock_set_back_during_its_life(self):
+        with mock.patch.object(storage.time, "monotonic", lambda: self.p._end):
+            self.assertFalse(self.p.alive)
 
     def test_altered_truncated_or_other_file(self):
         x = bytearray(self.out.getvalue()); x[100] ^= 1

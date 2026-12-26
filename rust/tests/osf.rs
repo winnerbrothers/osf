@@ -224,3 +224,107 @@ fn peer_with_the_key_that_does_not_follow_the_format() {
         gone(&mut a);
     }
 }
+
+fn visit(p: &StoragePlanet, k: &Key, vk: &Key, file: &[u8], who: &str, t: u64) -> Result<(Visitor, Meeting, Meeting)> {
+    let v = Visitor::open(file, file.len() as u64)?;
+    let (mut b, mut a) = (v.meeting(vk, who, "이순신", MeetingOptions::default())?, p.meeting(k, "이순신", MeetingOptions::default())?);
+    run(&mut b, &mut a, t, 0)?;
+    Ok((v, b, a))
+}
+fn read(p: &mut StoragePlanet, (v, b, a): &mut (Visitor, Meeting, Meeting), i: u64, file: &[u8], t: u64) -> Result<Vec<u8>> {
+    let ask = v.ask(b, i, at(t))?;
+    let reply = p.answer(a, &ask, at(t))?;
+    let (from, len) = v.place(i);
+    v.read(b, i, &reply, &file[from as usize..][..len], at(t))
+}
+fn random(n: usize) -> Vec<u8> { let mut d = vec![0; n]; os_random(&mut d); d }
+
+#[test]
+fn stored_data() {
+    let k = Key::generate(at(0), &mut rng());
+    for size in [0, 1, PIECE - 1, PIECE, PIECE + 1, 2 * PIECE, 2 * PIECE + 1234] {
+        let data = random(size);
+        let mut p = StoragePlanet::new(size as u64, 3600_000, "ET", at(0), &mut rng()).unwrap();
+        let file = p.pack(&data, at(0)).unwrap();
+        let mut w = visit(&p, &k, &k, &file, "ET", 0).unwrap();
+        assert_eq!((w.0.pieces(), w.0.id()), (size.div_ceil(PIECE).max(1) as u64, p.id()));
+        let all: Vec<u8> = (0..w.0.pieces()).flat_map(|i| read(&mut p, &mut w, i, &file, 10).unwrap()).collect();
+        assert!(all == data, "{size}");
+        let n = w.0.pieces();
+        assert_eq!((read(&mut p, &mut w, n, &file, 10), w.0.place(u64::MAX)), (Err(Error::Usage), (file.len() as u64, 0)));
+    }
+}
+
+#[test]
+fn stored_data_is_only_for_the_recipient() {
+    let k = Key::generate(at(0), &mut rng());
+    let (mut p, other) = (StoragePlanet::new(3, 3600_000, "ET", at(0), &mut rng()).unwrap(), StoragePlanet::new(3, 1, "ET", at(0), &mut rng()).unwrap());
+    let file = p.pack(b"abc", at(0)).unwrap();
+    assert_eq!(visit(&p, &k, &k, &file, "김좌진", 0).err(), Some(Error::Identity));
+    assert_eq!(visit(&p, &k, &Key::generate(at(0), &mut rng()), &file, "ET", 0).err(), Some(Error::Forged));
+    // The id may be public: another partner of the owner must not get the keys, nor the recipient those of another planet.
+    for (who, act, id, len) in [("김좌진", STORAGE_ACT, p.id(), 8), ("ET", "열기", p.id(), 8), ("ET", STORAGE_ACT, other.id(), 8), ("ET", STORAGE_ACT, p.id(), 7), ("ET", STORAGE_ACT, p.id(), 8)].map(|(w, a, i, l)| (w, a, *i, l)) {
+        let o = MeetingOptions::default();
+        let (mut b, mut a) = (Meeting::request(&k, who, "이순신", act, &id, o).unwrap(), Meeting::accept(&k, "이순신", who, &[act], o).unwrap());
+        run(&mut b, &mut a, 0, 0).unwrap();
+        let q = b.say(&[0; 8][..len], at(1)).unwrap();
+        let good = who == "ET" && act == STORAGE_ACT && id == *p.id() && len == 8;
+        match p.answer(&mut a, &q, at(1)) { Ok(r) => assert!(good && b.hear(&r, at(1)).unwrap().len() == 32), Err(e) => assert!(!good && e == Error::Malformed) }
+        assert_eq!(a.alive(at(1)), good);
+    }
+}
+
+#[test]
+fn stored_data_ends_with_the_planet() {
+    let (k, data, life) = (Key::generate(at(0), &mut rng()), random(PIECE + 9), 60_000);
+    let mut p = StoragePlanet::new(data.len() as u64, life, "E\"T\t", at(0), &mut rng()).unwrap();
+    assert_eq!(p.save(&k, at(0), &mut rng()), Err(Error::Usage));                       // not loaded yet
+    let head = p.head();
+    let first = p.pack_piece(&data[..PIECE], false, at(0)).unwrap();
+    assert_eq!(p.save(&k, at(0), &mut rng()), Err(Error::Usage));                       // only in part
+    for bad in [(&data[..5], false), (&data[..10], true), (&data[..0], true)] { assert_eq!(p.pack_piece(bad.0, bad.1, at(0)), Err(Error::Usage)) }
+    let file = [&head[..], &first, &p.pack_piece(&data[PIECE..], true, at(0)).unwrap()].concat();
+    assert_eq!((p.pack_piece(b"", true, at(0)), p.pack(b"", at(0))), (Err(Error::Usage), Err(Error::Usage)));
+    let text = p.save(&k, at(0), &mut rng()).unwrap();
+    let mut q = StoragePlanet::load(&k, &text, at(life - 1)).unwrap();
+    assert_eq!((q.size(), q.recipient(), q.ends_ms(), q.id()), (p.size(), "E\"T\t", p.ends_ms(), p.id()));
+    assert_eq!(q.pack(b"", at(0)), Err(Error::Usage));
+    let mut w = visit(&q, &k, &k, &file, "E\"T\t", life - 100).unwrap();
+    assert!(read(&mut q, &mut w, 0, &file, life - 100).unwrap() == data[..PIECE]);
+
+    let mut p = StoragePlanet::new(data.len() as u64, life, "ET", at(0), &mut rng()).unwrap();
+    let file = p.pack(&data, at(0)).unwrap();
+    let text = p.save(&k, at(0), &mut rng()).unwrap();
+    let mut q = StoragePlanet::load(&k, &text, at(1)).unwrap();
+    let mut w = visit(&q, &k, &k, &file, "ET", life - 100).unwrap();
+    assert!(read(&mut q, &mut w, 1, &file, life - 1).unwrap() == data[PIECE..]);
+    assert_eq!(read(&mut q, &mut w, 1, &file, life), Err(Error::Dead));
+    assert!(!w.1.alive(at(life)) && !w.2.alive(at(life)) && !q.alive(at(0)));            // turning the clock back does not help
+    assert_eq!(StoragePlanet::load(&k, &text, at(life)).err(), Some(Error::Dead));
+    assert_eq!(StoragePlanet::load(&Key::generate(at(0), &mut rng()), &text, at(0)).err(), Some(Error::Forged));
+    let back = Now { wall_ms: at(1).wall_ms, mono_us: at(life).mono_us };                // the clock was set back while nobody asked
+    assert!(!StoragePlanet::load(&k, &text, at(1)).unwrap().alive(back) && !StoragePlanet::new(1, life, "ET", at(0), &mut rng()).unwrap().alive(back));
+    for bad in ["", "[]", "{}", "[1,1,\"ET\",1,\"00\",\"00\",true]", "[1,1,2,3,4,5,6]", "[1,1,\"ET"] {
+        assert_eq!(StoragePlanet::load(&k, &encrypt(&k, bad.as_bytes(), "storage-planet", at(0), &mut rng()), at(0)).err(), Some(Error::Malformed), "{bad}");
+    }
+    p.end();
+    assert_eq!((p.alive(at(0)), p.save(&k, at(0), &mut rng())), (false, Err(Error::Dead)));
+    for (size, life, to) in [(1, 0, "ET"), (1, 1, ""), (1, 1, "a|b"), (1, 1, "a\nb"), (u64::MAX, 1, "ET"), (1, u64::MAX, "ET")] { assert_eq!(StoragePlanet::new(size, life, to, at(0), &mut rng()).err(), Some(Error::Usage)) }
+    assert!((StoragePlanet::new(100_000_000_000_000, 1, "ET", at(0), &mut rng()).unwrap().radius() - 28794.1).abs() < 0.1);
+}
+
+#[test]
+fn damaged_stored_data() {
+    let (k, data) = (Key::generate(at(0), &mut rng()), random(2 * PIECE + 5));
+    let mut p = StoragePlanet::new(data.len() as u64, 3600_000, "ET", at(0), &mut rng()).unwrap();
+    let (file, s) = (p.pack(&data, at(0)).unwrap(), PIECE + 16);
+    let mut altered = file.clone();
+    altered[100] ^= 1;
+    let swapped = [&file[..24], &file[24 + s..24 + 2 * s], &file[24..24 + s], &file[24 + 2 * s..]].concat();
+    let longer = [&file[..], &[0]].concat();
+    for (bad, i) in [(&altered[..], 0), (&swapped, 0), (&file[..24 + 2 * s], 1), (&file[..file.len() - 1], 2), (&longer, 2), (&file[..24], 0)] {
+        let mut w = visit(&p, &k, &k, bad, "ET", 0).unwrap();
+        assert_eq!(read(&mut p, &mut w, i, bad, 1), Err(Error::Forged));
+    }
+    for bad in [&b""[..], &file[..23], &[0; 100]] { assert_eq!(Visitor::open(bad, bad.len() as u64).err(), Some(Error::Malformed)) }
+}

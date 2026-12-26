@@ -806,6 +806,112 @@ public class OsfTest {
         ok(t != null && brief.whoami(t) == null, "session expires");
     }
 
+    // -- storage planet --------------------------------------------------------------------------------------------
+
+    /** A meeting about a packed file, and what it takes to read a piece. */
+    static final class Visit {
+        final Visitor v;
+        final Pair p;
+        final StoragePlanet planet;
+        Visit(StoragePlanet planet, String k, byte[] file, String who, String key) throws IOException {
+            Path f = Files.createTempFile("osf-", ".bin");
+            Files.write(f, file);
+            v = new Visitor(Files.newByteChannel(f, java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.DELETE_ON_CLOSE));
+            this.planet = planet;
+            p = new Pair(v.meeting(key, who, "이순신"), planet.meeting(k, "이순신")).meet();
+        }
+        byte[] read(long i) throws IOException { return v.read(p.b, i, planet.answer(p.a, v.ask(p.b, i))); }
+    }
+
+    static byte[] pack(StoragePlanet p, byte[] data) throws IOException {
+        var out = new java.io.ByteArrayOutputStream();
+        ok(p.pack(new java.io.ByteArrayInputStream(data), out) == data.length, "packed length");
+        return out.toByteArray();
+    }
+
+    static void storage() throws Exception {
+        String k = Osf.newKey();
+        final int piece = StoragePlanet.PIECE, sealed = piece + 16;
+        byte[] last = null;
+        for (int size : new int[] {0, 1, piece - 1, piece, piece + 1, 2 * piece, 2 * piece + 1234}) {
+            byte[] data = last = Crypto.random(size);
+            StoragePlanet p = new StoragePlanet(size, 60_000, "ET");
+            Visit w = new Visit(p, k, pack(p, data), "ET", k);
+            var all = new java.io.ByteArrayOutputStream();
+            for (long i = 0; i < w.v.pieces(); i++) all.write(w.read(i));
+            ok(java.util.Arrays.equals(all.toByteArray(), data) && java.util.Arrays.equals(w.v.id(), p.id()) && w.v.pieces() == Math.max(1, (size + piece - 1) / piece), "stored " + size);
+            for (long i : new long[] {-1, w.v.pieces()}) refused(IllegalArgumentException.class, "no such piece", () -> w.read(i), "piece " + i);
+            w.v.close();
+        }
+        byte[] data = last;
+        StoragePlanet p = new StoragePlanet(data.length, 60_000, "ET"), other = new StoragePlanet(1, 60_000, "ET");
+        byte[] file = pack(p, data);
+        rejected("wrong suite or identity", () -> new Visit(p, k, file, "김좌진", k), "another name");
+        rejected("request not authentic", () -> new Visit(p, k, file, "ET", Osf.newKey()), "another key");
+        // The id may be public: another partner of the owner must not get the keys, nor the recipient those of another planet.
+        for (Object[] c : new Object[][] {{"김좌진", StoragePlanet.ACT, p.id(), 8}, {"ET", "열기", p.id(), 8}, {"ET", StoragePlanet.ACT, other.id(), 8}, {"ET", StoragePlanet.ACT, p.id(), 7}}) {
+            String act = (String) c[1];
+            Pair q = new Pair(Meeting.request(k, (String) c[0], "이순신", act, (byte[]) c[2]), Meeting.accept(k, "이순신", (String) c[0], Set.of(act))).meet();
+            rejected("malformed", () -> p.answer(q.a, q.b.say(new byte[(Integer) c[3]])), "wrong question " + c[0]);
+            ok(!q.a.alive(), "ended");
+        }
+        byte[] altered = file.clone(), swapped = file.clone();
+        altered[100] ^= 1;
+        System.arraycopy(file, 24, swapped, 24 + sealed, sealed);
+        System.arraycopy(file, 24 + sealed, swapped, 24, sealed);
+        Map<byte[], Integer> bad = new java.util.IdentityHashMap<>();
+        bad.put(altered, 0);
+        bad.put(swapped, 0);
+        bad.put(java.util.Arrays.copyOf(file, 24 + 2 * sealed), 1);
+        bad.put(java.util.Arrays.copyOf(file, file.length - 1), 2);
+        bad.put(java.util.Arrays.copyOf(file, file.length + 1), 2);
+        bad.put(java.util.Arrays.copyOf(file, 24), 0);
+        for (var b : bad.entrySet()) {
+            Visit w = new Visit(p, k, b.getKey(), "ET", k);
+            rejected("wrong key, altered or truncated file", () -> w.read(b.getValue()), "damaged file");
+            w.v.close();
+        }
+        for (byte[] b : List.of(new byte[0], java.util.Arrays.copyOf(file, 23), new byte[100])) rejected("not a storage planet", () -> new Visit(p, k, b, "ET", k), "format");
+
+        String text = p.save(k);
+        StoragePlanet q = StoragePlanet.load(k, text);
+        Visit w = new Visit(q, k, file, "ET", k);
+        ok(java.util.Arrays.equals(w.read(2), java.util.Arrays.copyOfRange(data, 2 * piece, data.length)) && q.size() == p.size() && q.endsMs() == p.endsMs() && q.recipient().equals("ET"), "saved and loaded");
+        rejected(null, () -> StoragePlanet.load(Osf.newKey(), text), "loaded with another key");
+        byte[] seed = (byte[]) field(q, "seed");
+        q.end();
+        rejected("the planet is gone", () -> w.read(0), "ended early");
+        ok(!w.p.a.alive() && !q.alive() && java.util.Arrays.equals(seed, new byte[32]), "nothing is left");
+        rejected("the planet is gone", () -> q.save(k), "saved after the end");
+        w.v.close();
+        refused(OsfException.class, "the planet is already loaded", () -> pack(p, data), "loaded twice");
+        refused(OsfException.class, "the planet is too small for this data", () -> pack(new StoragePlanet(3, 1000, "ET"), new byte[4]), "too much");
+        refused(OsfException.class, "load the planet with pack() before saving it", () -> other.save(k), "saved before it was loaded");
+        for (Act f : List.<Act>of(() -> new StoragePlanet(-1, 1, "ET"), () -> new StoragePlanet(1, 0, "ET"), () -> new StoragePlanet(1, 1, ""), () -> new StoragePlanet(1, 1, "a|b"), () -> new StoragePlanet(1L << 53, 1, "ET")))
+            refused(IllegalArgumentException.class, "bad size, life or recipient", f, "bad planet");
+
+        StoragePlanet slow = new StoragePlanet(1, 60_000, "ET");
+        var end = StoragePlanet.class.getDeclaredField("end");
+        end.setAccessible(true);
+        end.setDouble(slow, 0);
+        ok(!slow.alive(), "the clock was set back during its life");
+        StoragePlanet brief = new StoragePlanet(1, 1500, "ET");
+        Visit b = new Visit(brief, k, pack(brief, new byte[] {7}), "ET", k);
+        String saved = brief.save(k);
+        ok(b.read(0)[0] == 7, "before the end of its life");
+        sleepUntil(brief.endsMs() + 20);
+        rejected("the planet is gone", () -> b.read(0), "after its life");
+        rejected("the planet is gone", () -> StoragePlanet.load(k, saved), "loaded after its life");
+        b.v.close();
+
+        StoragePlanet.Space s = new StoragePlanet.Space(100);
+        StoragePlanet big = s.create(60, 60_000, "ET");
+        refused(OsfException.class, "not enough space left", () -> s.create(41, 1000, "ET"), "space");
+        ok(s.free() == 40, "40 bytes free");
+        big.end();
+        ok(s.free() == 100 && Math.round(new StoragePlanet(100_000_000_000_000L, 1, "ET").radius()) == 28794, "space given back, radius");
+    }
+
     // --------------------------------------------------------------------------------------------------------------
 
     static int run(Path vectors) throws Exception {
@@ -822,6 +928,7 @@ public class OsfTest {
         parts.put("channel", OsfTest::channel);
         parts.put("meeting", OsfTest::meeting);
         parts.put("login by meeting", OsfTest::loginByMeeting);
+        parts.put("storage", OsfTest::storage);
         ExecutorService ex = Executors.newFixedThreadPool(4);
         Map<String, Future<?>> running = new LinkedHashMap<>();
         parts.forEach((name, f) -> running.put(name, ex.submit(() -> { f.run(); return null; })));

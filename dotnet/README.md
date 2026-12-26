@@ -125,6 +125,33 @@ meeting has ended, `Say`, `Hear` and `Finish` throw `Rejected` with the reason `
 If the last message is lost, one side does not learn the result. Put an identifier in the data of an act that must not be carried
 out twice. A Python peer must choose `suite="X25519"`.
 
+## Storage planet
+
+Data with a limited life. The size of the planet is its capacity. The packed file may be copied anywhere; its keys come only from
+the planet, which stays with the owner.
+
+```csharp
+byte[] film = new byte[3_000_000];
+var planet = new StoragePlanet(film.Length, lifeMs: 8 * 3600_000, recipient: "ET");   // capacity, life, recipient
+using var packed = new MemoryStream();                      // or File.Create("film.osf")
+planet.Pack(new MemoryStream(film), packed);
+
+var visitor = new Visitor(packed);                          // on ET's device
+Meeting et = visitor.Meeting(key, me: "ET", owner: "이순신"), owner = planet.Meeting(key, me: "이순신");
+byte[]? go = et.Start();
+for (var turn = owner; go != null; turn = turn == owner ? et : owner) go = turn.Step(go);
+for (var i = 0; i < visitor.Pieces; i++)
+{
+    var reply = planet.Answer(owner, visitor.Ask(et, i));   // one message each way for every MiB
+    byte[] data = visitor.Read(et, i, reply);
+}
+planet.End();                                               // or 8 hours later: no copy can be decrypted any more
+Console.WriteLine(planet.Alive);                            // False
+```
+
+The owner must be reachable while the data is read. What the recipient has read before the end stays with the recipient.
+`planet.Save(key)` and `StoragePlanet.Load(key, text)` keep a planet between two runs of a program.
+
 ## Run the tests
 
 You need the .NET 8 SDK; `python3` with `cryptography`, and `node`, for the tests against the other languages; `php` is optional.

@@ -142,8 +142,12 @@ for (let at = 1; at <= 7; at++) {                          // end() while step()
     const [b, a] = await meet(k, who, '이순신', 'osf.storage', p.id), v = await osf.Visitor.open(file), q = await v.ask(b, 0)
     ok(who === 'ET' ? same(await v.read(b, 0, await p.answer(a, q)), data.subarray(0, PIECE)) : await refused(() => p.answer(a, q)) && !a.alive, 'asked by ' + who)
   }
-  const nowReal = Date.now; Date.now = () => nowReal() + 3600_000; ok(!p.alive && await refused(() => read(0)), 'gone after its life')
+  const box = await p.save(k), q = await osf.StoragePlanet.load(k, box); ok(same(await (await visit(file, 'ET', k, q))(2), data.subarray(2 * PIECE)) && q.size === p.size && q.born === p.born, 'saved and loaded')
+  ok(await refused(() => q.pack(data)) && await refused(() => osf.StoragePlanet.load(osf.newKey(), box)) && await refused(() => new osf.StoragePlanet(3, 1000, 'ET').save(k)), 'loaded once, another key, saved only when loaded')
+  const nowReal = Date.now; Date.now = () => nowReal() + 3600_000; ok(await refused(() => osf.StoragePlanet.load(k, box)), 'loaded after its life'); ok(!p.alive && await refused(() => read(0)), 'gone after its life')
   Date.now = nowReal; ok(!p.alive && await refused(() => read(0)), 'turning the clock back does not help')
+  const t = new osf.StoragePlanet(3, 1000, 'ET'), mono = performance.now.bind(performance); performance.now = () => mono() + 1000; ok(!t.alive, 'the clock was set back during its life'); performance.now = mono
+  for (const a of [[-1, 1, 'ET'], [1.5, 1, 'ET'], [1, 0.5, 'ET'], [1, Infinity, 'ET'], [1, 1, ''], [1, 1, 'a|b'], [1, 1]]) { let ok2 = false; try { new osf.StoragePlanet(...a) } catch (e) { ok2 = e instanceof TypeError } ok(ok2, 'bad planet ' + a) }
   ok(Math.round(new osf.StoragePlanet(1e14, 1, 'ET').radius) === 28794, 'radius')
   const e = new osf.StoragePlanet(0, 1000, 'ET'), er = await visit(await e.pack(new Uint8Array(0)), 'ET', k, e); ok((await er(0)).length === 0, 'empty')
 }

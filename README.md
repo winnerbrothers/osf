@@ -64,7 +64,7 @@ turned on by the next attempt and is destroyed when the act ends.
 |---|---|---|---|---|---|---|---|---|
 | Meeting | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Login server: two planets per login | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
-| Storage planet | ✓ | – | ✓ | – | – | – | – | – |
+| Storage planet | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Login server and client: registered planet | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
 | Device link, X25519 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Device link, X25519 + ML-KEM-768 | ✓ | – | – | – | – | ✓ | – | – |

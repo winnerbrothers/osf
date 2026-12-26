@@ -150,6 +150,40 @@ If the last message is lost, one side does not learn the result. For an act that
 the data, so that a second meeting can ask what happened. The key stays on both devices: whoever steals it can start new
 meetings.
 
+## Storage planet
+
+Data with a limited life. The size of the planet is its capacity. The packed file may be copied anywhere; its keys come only
+from the planet, which stays with the owner.
+
+```go
+film := make([]byte, 3_000_000)
+planet, _ := osf.NewStoragePlanet(int64(len(film)), 8*time.Hour, "ET") // capacity, life, recipient
+var packed bytes.Buffer                                                // or a file
+if _, err := planet.Pack(&packed, bytes.NewReader(film)); err != nil {
+	log.Fatal(err)
+}
+
+visitor, _ := osf.OpenVisitor(bytes.NewReader(packed.Bytes()), int64(packed.Len())) // on ET's device
+et, _ := visitor.Meeting(key, "ET", "이순신")
+owner, _ := planet.Meeting(key, "이순신")
+msg, err := et.Start()
+for to, from := owner, et; msg != nil && err == nil; to, from = from, to {
+	msg, err = to.Step(msg)
+}
+var seen []byte
+for i := int64(0); i < visitor.Pieces() && err == nil; i++ {
+	ask, _ := visitor.Ask(et, i) // one message each way for every MiB
+	reply, _ := planet.Answer(owner, ask)
+	var data []byte
+	data, err = visitor.Read(et, i, reply)
+	seen = append(seen, data...)
+}
+planet.End() // or 8 hours later: no copy can be decrypted any more
+```
+
+The owner must be reachable while the data is read. What the recipient has read before the end stays with the recipient.
+`planet.Save(key)` and `osf.LoadStoragePlanet(key, text)` keep a planet between two runs of a program.
+
 ## Transactions that count once
 
 ```go

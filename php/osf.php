@@ -726,6 +726,7 @@ final class Channel
         private string $tk, private string $rk, private ?PlanetToken $tt, private ?PlanetToken $rt,
         private readonly float $base, private readonly float $mono, private readonly int $deltaMs, public readonly int $expires, public readonly string $session,
     ) {}
+    private function __clone() {}                         // two copies would use the same message keys
 
     public function time(): int { return (int) ($this->base + mono_ms() - $this->mono); }
 
@@ -1004,23 +1005,25 @@ final class Meeting
     private bool $ready = false;
     private ?array $planets = null;
 
-    private function __construct(private ?Link $link, private ?string $act, private string $data, private readonly ?array $allowed, private readonly ?int $idleMs) {}
+    private function __construct(private ?Link $link, private readonly string $peer, private ?string $act, private string $data, private readonly ?array $allowed, private readonly ?int $idleMs) {}
 
     public static function request(#[\SensitiveParameter] Key|string $key, string $me, string $peer, string $act, string $data = '', ?int $idleMs = 60000, int $deltaMs = 2000, int $activeMs = 3600000, ?float $maxRttMs = null): self
     {
         if ($act === '' || strlen($act) > 64 || !preg_match('//u', $act)) throw new \InvalidArgumentException('an act has a name of 1 to 64 bytes');
-        return new self(Link::connect($key, $me, $peer, $deltaMs, $activeMs, $maxRttMs), $act, $data, null, $idleMs);
+        return new self(Link::connect($key, $me, $peer, $deltaMs, $activeMs, $maxRttMs), $peer, $act, $data, null, $idleMs);
     }
 
     /** @param string[] $allowed names of the acts this side carries out */
     public static function accept(#[\SensitiveParameter] Key|string $key, string $me, string $peer, array $allowed, ?int $idleMs = 60000, int $deltaMs = 2000, int $activeMs = 3600000, ?float $maxRttMs = null): self
     {
-        return new self(Link::accept($key, $me, $peer, $deltaMs, $activeMs, $maxRttMs), null, '', $allowed, $idleMs);
+        return new self(Link::accept($key, $me, $peer, $deltaMs, $activeMs, $maxRttMs), $peer, null, '', $allowed, $idleMs);
     }
 
     /** What is asked for; on the accepting side known when ready(). */
     public function act(): ?string { return $this->act; }
     public function data(): string { return $this->data; }
+    /** Name of the other side, as given to request() or accept(). */
+    public function peer(): string { return $this->peer; }
     public function ready(): bool { return $this->ready; }
     /** @return array{0:string,1:string}|null addresses of the two planets */
     public function planets(): ?array { return $this->planets; }
@@ -1119,6 +1122,190 @@ final class Meeting
         if (!$this->alive() && $this->link === null) throw new Rejected('the planets are gone');
         if (!$this->ready) throw new OsfException('the planets have not met yet');
         return $this->ch;
+    }
+}
+
+/**
+ * A planet as large as the data it carries, with a limited life (spec section 11). Its owner keeps it.
+ *
+ *     $planet = new StoragePlanet(filesize('film.mp4'), 8 * 3600_000, 'ET');
+ *     $planet->pack(fopen('film.mp4', 'rb'), fopen('film.osf', 'wb'));     // film.osf may be copied anywhere
+ *     $m = $planet->meeting($key, 'me');                                  // ET asks: see Visitor
+ *     $reply = $planet->answer($m, $message);
+ *
+ * The keys of the pieces come only from the planet. When its life ends they cannot be made any more. What the recipient has
+ * read before the end stays with the recipient. A web site keeps the planet between two requests with save() and load().
+ */
+final class StoragePlanet
+{
+    public const ACT = 'osf.storage';
+    /** @internal */
+    public const PIECE = 1 << 20, MAGIC = "OSFSTOR\n";
+    /** Public name of the planet. It is also in the packed file. */
+    public readonly string $id;
+    /** Beginning of its life, in milliseconds since 1970. */
+    public readonly int $born;
+    private ?string $seed;
+    private float $end;                                  // on the monotonic clock, so that setting the clock back does not add to the life
+    private bool $packed = false;
+
+    /** @param int $size most bytes it can carry @param int $lifeMs from now */
+    public function __construct(public readonly int $size, public readonly int $lifeMs, public readonly string $recipient)
+    {
+        if ($size < 0 || $lifeMs <= 0 || $lifeMs > MAX_T || $size > MAX_T || !preg_match('/^[^|\n]{1,128}$/Du', $recipient)) throw new \InvalidArgumentException('bad size, life or recipient');
+        [$this->id, $this->seed, $this->born, $this->end] = [random_bytes(16), random_bytes(32), now_ms(), mono_ms() + $lifeMs];
+    }
+
+    /** Radius of a sphere with one unit of volume per byte. */
+    public function radius(): float { return (3 * $this->size / (4 * M_PI)) ** (1 / 3); }
+
+    /** False from the end of its life. A planet that has once ended stays ended. */
+    public function alive(): bool
+    {
+        $age = now_ms() - $this->born;
+        if ($age < -1000 || $age >= $this->lifeMs || mono_ms() >= $this->end) $this->end();
+        return $this->seed !== null;
+    }
+
+    /** End its life now. Delete every text made by save() as well. */
+    public function end(): void { $this->seed = null; }
+
+    private function key(string $index): string
+    {
+        if (!$this->alive()) throw new Rejected('the planet is gone');
+        return hm($this->seed, LABEL . '|storage|' . $this->id . $index);
+    }
+
+    /**
+     * Encrypt everything from one open file into another, once, and return the number of bytes read.
+     * @param resource $in
+     * @param resource $out
+     */
+    public function pack($in, $out): int
+    {
+        if ($this->packed) throw new OsfException('the planet is already loaded');
+        $this->packed = true;
+        write_full($out, self::MAGIC . $this->id);
+        $piece = read_full($in, self::PIECE);
+        for ($i = $n = 0; ; $i++) {
+            $next = strlen($piece) === self::PIECE ? read_full($in, self::PIECE) : '';
+            $n += strlen($piece);
+            if ($n > $this->size) throw new OsfException('the planet is too small for this data');
+            write_full($out, gcm_seal($this->key(pack('J', $i)), str_repeat("\0", 12), $piece, self::aad($this->id, $i, $next === '')));
+            if ($next === '') return $n;
+            $piece = $next;
+        }
+    }
+
+    /** The owner's side of a meeting with the recipient. When it is ready, give every message to answer(). $options: named options of Meeting::accept(). */
+    public function meeting(#[\SensitiveParameter] Key|string $key, string $me, int|float|null ...$options): Meeting
+    {
+        return Meeting::accept($key, $me, $this->recipient, [self::ACT], ...$options);
+    }
+
+    /** The key of the piece the recipient asked for in meeting $m. When the planet has ended, the meeting ends without a key. */
+    public function answer(Meeting $m, string $msg): string
+    {
+        $q = $m->hear($msg);
+        if ($m->act() !== self::ACT || $m->peer() !== $this->recipient || $m->data() !== $this->id || strlen($q) !== 8) {
+            $m->end();
+            throw new Rejected('malformed');
+        }
+        return $this->alive() ? $m->say($this->key($q)) : $m->finish();
+    }
+
+    /** Encrypted text that load() accepts until the life ends. */
+    public function save(#[\SensitiveParameter] Key|string $key): string
+    {
+        if (!$this->alive()) throw new Rejected('the planet is gone');
+        // two copies could be loaded with different data under the same keys
+        if (!$this->packed) throw new OsfException('load the planet with pack() before saving it');
+        return encrypt($key, json_encode([$this->size, $this->lifeMs, $this->recipient, $this->born, bin2hex($this->id), bin2hex($this->seed), true], JSON_THROW_ON_ERROR), 'storage-planet');
+    }
+
+    /** Read what save(), here or in another language, has written. */
+    public static function load(#[\SensitiveParameter] Key|string $key, string $text): self
+    {
+        [$size, $life, $to, $born, $id, $seed] = json_decode(decrypt($key, $text, 'storage-planet'), true, 4, JSON_THROW_ON_ERROR);
+        $p = (new \ReflectionClass(self::class))->newInstanceWithoutConstructor();
+        [$p->size, $p->lifeMs, $p->recipient, $p->born, $p->id, $p->seed, $p->packed, $p->end] = [$size, $life, $to, $born, hex2bin($id), hex2bin($seed), true, mono_ms() + $born + $life - now_ms()];
+        return $p->alive() ? $p : throw new Rejected('the planet is gone');
+    }
+
+    /** @internal */
+    public static function aad(string $id, int $i, bool $last): string { return $id . pack('J', $i) . ($last ? "\1" : "\0"); }
+
+    public function __debugInfo(): array { return ['id' => bin2hex($this->id), 'size' => $this->size, 'recipient' => $this->recipient, 'alive' => $this->alive()]; }
+    public function __serialize(): array { throw new OsfException('use save()'); }
+    /** Two copies could be loaded with different data under the same keys. */
+    private function __clone() {}
+}
+
+/** The recipient's side of a StoragePlanet: reads a packed file, one meeting per viewing. */
+final class Visitor
+{
+    private const HEAD = 24, SEALED = StoragePlanet::PIECE + 16;
+    /** Public name of the planet the file belongs to. */
+    public readonly string $id;
+    /** Number of pieces in the file. Every piece but the last has 1 MiB of data. */
+    public readonly int $pieces;
+
+    /** @param resource $file open packed file */
+    public function __construct(private readonly mixed $file)
+    {
+        $head = $this->bytes(0, self::HEAD);
+        if (strlen($head) !== self::HEAD || !str_starts_with($head, StoragePlanet::MAGIC)) throw new Rejected('not a storage planet');
+        $this->id = substr($head, 8);
+        fseek($file, 0, SEEK_END);
+        $this->pieces = max(1, intdiv(ftell($file) - self::HEAD + self::SEALED - 1, self::SEALED));
+    }
+
+    /** The recipient's side of a meeting with the owner. $options: named options of Meeting::request(). */
+    public function meeting(#[\SensitiveParameter] Key|string $key, string $me, string $owner, int|float|null ...$options): Meeting
+    {
+        return Meeting::request($key, $me, $owner, StoragePlanet::ACT, $this->id, ...$options);
+    }
+
+    /** Message that asks for piece $i, counted from 0. */
+    public function ask(Meeting $m, int $i): string { return $m->say(pack('J', $this->check($i))); }
+
+    /** Data of piece $i, given the owner's reply to ask(). */
+    public function read(Meeting $m, int $i, string $reply): string
+    {
+        $this->check($i);
+        $k = $m->hear($reply);
+        if (strlen($k) !== 32) throw new Rejected('the planet is gone');
+        return gcm_open($k, str_repeat("\0", 12), $this->bytes(self::HEAD + $i * self::SEALED, self::SEALED), StoragePlanet::aad($this->id, $i, $i === $this->pieces - 1))
+            ?? throw new Rejected('wrong key, altered or truncated file');
+    }
+
+    private function check(int $i): int { return $i >= 0 && $i < $this->pieces ? $i : throw new \OutOfRangeException('no such piece'); }
+
+    private function bytes(int $at, int $most): string
+    {
+        if (fseek($this->file, $at) !== 0) throw new OsfException('cannot seek in this file');
+        return read_full($this->file, $most);
+    }
+}
+
+/** Storage that one owner has. Planets take part of it and give it back when they end. */
+final class Space
+{
+    /** @var StoragePlanet[] */
+    private array $planets = [];
+    public function __construct(public readonly int $capacity) {}
+
+    /** Bytes that no living planet has taken. */
+    public function free(): int
+    {
+        $this->planets = array_filter($this->planets, fn(StoragePlanet $p) => $p->alive());
+        return $this->capacity - array_sum(array_map(fn(StoragePlanet $p) => $p->size, $this->planets));
+    }
+
+    public function create(int $size, int $lifeMs, string $recipient): StoragePlanet
+    {
+        if ($size > $this->free()) throw new OsfException('not enough space left');
+        return $this->planets[] = new StoragePlanet($size, $lifeMs, $recipient);
     }
 }
 

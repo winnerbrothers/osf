@@ -207,6 +207,11 @@ A planet with a size and a life that carries data. The owner keeps the planet; t
     pk_i   = MAC(seed, "OSF|storage|" ‖ id ‖ u64be(i))
     file   = "OSFSTOR\n" ‖ id ‖ c_0 ‖ c_1 ‖ ...
     c_i    = AES-256-GCM(pk_i, iv = 0^96, piece i, aad = id ‖ u64be(i) ‖ last)
+    saved  = encrypt(key, JSON [size, life, recipient, creation time in ms, hex(id), hex(seed), true], aad = "storage-planet")
+
+`saved` (section 6) lets the owner store the planet between two runs of a program. Every copy has to be deleted to end the planet early.
+It is refused when its life is over. The life is checked by the wall clock and, while the planet is in memory, also by the monotonic
+clock, so that setting the clock back does not add to it. For a saved planet the owner's wall clock has to be right.
 
 Pieces are 1 MiB of plaintext; the last one is shorter or full, and empty data has one empty piece. `last` is one byte, 1 for the
 last piece. A planet is loaded once, so every `pk_i` encrypts one plaintext. An implementation that can store a planet must

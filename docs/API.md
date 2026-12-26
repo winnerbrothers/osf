@@ -89,7 +89,19 @@ planet.end()                                          # or 8 hours later: pieces
 assert not planet.alive
 ```
 
-JavaScript: `new StoragePlanet(size, lifeMs, recipient)`, `await planet.pack(blob)`, `await Visitor.open(blob)`.
+| | Make and load the planet | Owner answers | Recipient reads |
+|---|---|---|---|
+| Python | `StoragePlanet(size, life_ms, to)` `.pack(src, dst)` | `.meeting(key, me)` `.answer(m, msg)` | `Visitor(file)` `.meeting(key, me, owner)` `.ask(m, i)` `.read(m, i, reply)` |
+| PHP | `new OSF\StoragePlanet($size, $lifeMs, $to)` `->pack($in, $out)` | `->meeting()` `->answer()` | `new OSF\Visitor($file)` `->ask()` `->read()` |
+| JavaScript | `new StoragePlanet(size, lifeMs, to)` `await .pack(blob)` | `.meeting()` `await .answer()` | `await Visitor.open(blob)` `await .ask()` `await .read()` |
+| Java | `new StoragePlanet(size, lifeMs, to)` `.pack(in, out)` | `.meeting()` `.answer()` | `Visitor.open(path)` `.ask()` `.read()` |
+| C# | `new StoragePlanet(size, lifeMs, to)` `.Pack(source, target)` | `.Meeting()` `.Answer()` | `new Visitor(stream)` `.Ask()` `.Read()` |
+| Go | `NewStoragePlanet(size, life, to)` `.Pack(dst, src)` | `.Meeting()` `.Answer()` | `OpenVisitor(file, size)` `.Ask()` `.Read()` |
+| Rust | `StoragePlanet::new(size, life_ms, to, now, rng)` `.pack(data, now)` or `.head()` and `.pack_piece()` | `.meeting()` `.answer()` | `Visitor::open(start, len)` `.place(i)` `.ask()` `.read()` |
+| C | `osf_storage_new` `_head` `_pack` | `osf_meeting_accept` `osf_storage_answer` | `osf_visitor_open` `_meeting` `_ask` `_read` |
+
+`planet.save(key)` gives encrypted text for a file or a database, and `StoragePlanet.load(key, text)` reads it again, also in another
+language, until the life ends. A web site needs this, because the planet must outlive one request.
 
 - The owner's device must be reachable while the data is read, and its clock decides when the life is over.
 - What has been read before the end can be kept by the recipient. No software can call back what somebody has seen.

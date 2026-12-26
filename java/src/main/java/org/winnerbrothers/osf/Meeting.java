@@ -64,6 +64,7 @@ public final class Meeting {
     private final double idleMs;
     private Link link;                                   // null: the planets are gone
     private Channel channel;
+    private final String peer;
     private String act;
     private byte[] data;
     private boolean ready = false;
@@ -71,8 +72,9 @@ public final class Meeting {
     private double heard;                                // monotonic time of the last valid message
     String user, enrolled;                               // set by LoginServer.meet: the user and the stored key it was made with
 
-    private Meeting(Link link, String act, byte[] data, Set<String> allowed, double idleMs) {
+    private Meeting(Link link, String peer, String act, byte[] data, Set<String> allowed, double idleMs) {
         this.link = link;
+        this.peer = peer;
         this.act = act;
         this.data = data;
         this.allowed = allowed;
@@ -85,16 +87,16 @@ public final class Meeting {
     public static Meeting request(String key, String me, String peer, String act, byte[] data, Options options) {
         int n = utf8(act).length;
         if (n < 1 || n > 64) throw new IllegalArgumentException("an act has a name of 1 to 64 bytes");
-        return new Meeting(Link.connect(key, me, peer, options.link), act, data.clone(), null, options.idleMs);
+        return new Meeting(Link.connect(key, me, peer, options.link), peer, act, data.clone(), null, options.idleMs);
     }
 
     /** The side that waits and permits only the acts named here. */
     public static Meeting accept(String key, String me, String peer, Collection<String> allowedActs) { return accept(key, me, peer, allowedActs, new Options()); }
     public static Meeting accept(String key, String me, String peer, Collection<String> allowedActs, Options options) {
-        return new Meeting(Link.accept(key, me, peer, options.link), null, new byte[0], Set.copyOf(allowedActs), options.idleMs);
+        return new Meeting(Link.accept(key, me, peer, options.link), peer, null, new byte[0], Set.copyOf(allowedActs), options.idleMs);
     }
     static Meeting accept(Key key, String me, String peer, Collection<String> allowedActs, Options options) {
-        return new Meeting(Link.accept(key, me, peer, options.link), null, new byte[0], Set.copyOf(allowedActs), options.idleMs);
+        return new Meeting(Link.accept(key, me, peer, options.link), peer, null, new byte[0], Set.copyOf(allowedActs), options.idleMs);
     }
 
     // -- meeting -----------------------------------------------------------------------------------------------------
@@ -205,6 +207,8 @@ public final class Meeting {
         link = null;
         channel = null;
     }
+
+    String peer() { return peer; }
 
     /** True while this side has both planets: false before they have met and after the end. */
     public synchronized boolean alive() {

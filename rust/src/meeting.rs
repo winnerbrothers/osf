@@ -43,7 +43,7 @@ impl Default for MeetingOptions { fn default() -> Self { MeetingOptions { link: 
 /// # }
 /// ```
 pub struct Meeting {
-    link: Option<Link>, ch: Option<Channel>, allowed: Option<Vec<String>>, act: String, data: Vec<u8>,
+    link: Option<Link>, ch: Option<Channel>, allowed: Option<Vec<String>>, peer: String, act: String, data: Vec<u8>,
     idle_us: Option<u64>, heard: u64, ready: bool, planets: Option<[String; 2]>,
 }
 
@@ -51,14 +51,14 @@ impl Meeting {
     /// The side that wants something done. `act` has 1 to 64 bytes.
     pub fn request(key: &Key, me: &str, peer: &str, act: &str, data: &[u8], o: MeetingOptions) -> Result<Meeting> {
         if act.is_empty() || act.len() > 64 { return Err(Error::Usage) }
-        Ok(Self::new(Link::connect(key, me, peer, o.link)?, None, act, data, o))
+        Ok(Self::new(Link::connect(key, me, peer, o.link)?, None, peer, act, data, o))
     }
     /// The side that does it, if the act is one of `allowed`.
     pub fn accept(key: &Key, me: &str, peer: &str, allowed: &[&str], o: MeetingOptions) -> Result<Meeting> {
-        Ok(Self::new(Link::accept(key, me, peer, o.link)?, Some(allowed.iter().map(|a| a.to_string()).collect()), "", b"", o))
+        Ok(Self::new(Link::accept(key, me, peer, o.link)?, Some(allowed.iter().map(|a| a.to_string()).collect()), peer, "", b"", o))
     }
-    fn new(link: Link, allowed: Option<Vec<String>>, act: &str, data: &[u8], o: MeetingOptions) -> Meeting {
-        Meeting { link: Some(link), ch: None, allowed, act: act.into(), data: data.into(), idle_us: o.idle_ms.map(|m| m.saturating_mul(1000)),
+    fn new(link: Link, allowed: Option<Vec<String>>, peer: &str, act: &str, data: &[u8], o: MeetingOptions) -> Meeting {
+        Meeting { link: Some(link), ch: None, allowed, peer: peer.into(), act: act.into(), data: data.into(), idle_us: o.idle_ms.map(|m| m.saturating_mul(1000)),
             heard: 0, ready: false, planets: None }
     }
 
@@ -109,6 +109,8 @@ impl Meeting {
     /// What is asked for; on the accepting side known when `ready`.
     pub fn act(&self) -> &str { &self.act }
     pub fn data(&self) -> &[u8] { &self.data }
+    /// Name of the other side, as given to `request` or `accept`.
+    pub fn peer(&self) -> &str { &self.peer }
     /// Addresses of the accepting and the requesting side's planet, once they have met.
     pub fn planets(&self) -> Option<&[String; 2]> { self.planets.as_ref() }
 

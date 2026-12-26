@@ -1,8 +1,10 @@
 package osf_test
 
 import (
+	"bytes"
 	"fmt"
 	"log"
+	"time"
 
 	osf "github.com/winnerbrothers/osf/go"
 )
@@ -119,6 +121,35 @@ func ExampleLoginServer_Meet() {
 	user, _ := server.WhoAmI(session)
 	fmt.Println(user, err, ask.Alive(), answer.Alive())
 	// Output: 이순신 <nil> false false
+}
+
+func ExampleStoragePlanet() {
+	key := osf.NewKey()
+	film := make([]byte, 3_000_000)
+	planet, _ := osf.NewStoragePlanet(int64(len(film)), 8*time.Hour, "ET") // capacity, life, recipient
+	var packed bytes.Buffer                                                // or a file
+	if _, err := planet.Pack(&packed, bytes.NewReader(film)); err != nil {
+		log.Fatal(err)
+	}
+
+	visitor, _ := osf.OpenVisitor(bytes.NewReader(packed.Bytes()), int64(packed.Len())) // on ET's device
+	et, _ := visitor.Meeting(key, "ET", "이순신")
+	owner, _ := planet.Meeting(key, "이순신")
+	msg, err := et.Start()
+	for to, from := owner, et; msg != nil && err == nil; to, from = from, to {
+		msg, err = to.Step(msg)
+	}
+	var seen []byte
+	for i := int64(0); i < visitor.Pieces() && err == nil; i++ {
+		ask, _ := visitor.Ask(et, i) // one message each way for every MiB
+		reply, _ := planet.Answer(owner, ask)
+		var data []byte
+		data, err = visitor.Read(et, i, reply)
+		seen = append(seen, data...)
+	}
+	planet.End() // or 8 hours later: no copy can be decrypted any more
+	fmt.Println(bytes.Equal(seen, film), err, planet.Alive())
+	// Output: true <nil> false
 }
 
 func ExampleTxVerifier() {

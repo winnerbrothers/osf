@@ -3,8 +3,10 @@ package osf
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,6 +25,7 @@ import (
 //	osf-go connect|accept KEY ME PEER     like interop/peer.py
 //	osf-go '["encrypt", KEY, "text"]'     like interop/call.py
 //	osf-go cases.json                     like interop/fuzz.mjs
+//	osf-go pack|own|visit KEY FILE        like interop/store.py
 
 func TestMain(m *testing.M) {
 	switch a := os.Args[1:]; {
@@ -34,6 +37,11 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		fmt.Fprintln(os.Stderr, "ok", session)
+	case len(a) == 3 && (a[0] == "pack" || a[0] == "own" || a[0] == "visit"):
+		if err := store(a[0], a[1], a[2], bufio.NewReader(os.Stdin)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case len(a) == 1 && strings.HasPrefix(a[0], "["):
 		json.NewEncoder(os.Stdout).Encode(call([]byte(a[0])))
 	case len(a) == 1 && strings.HasSuffix(a[0], ".json"):
@@ -41,6 +49,56 @@ func TestMain(m *testing.M) {
 	default:
 		os.Exit(m.Run())
 	}
+}
+
+func store(role, key, path string, in *bufio.Reader) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%v", r)
+		}
+	}()
+	k, h := must(ParseKey(key)), sha256.New()
+	send := func(b []byte, err error) { fmt.Println(hex.EncodeToString(must(b, err))) }
+	read := func() []byte { return must(hex.DecodeString(strings.TrimSpace(must(in.ReadString('\n'))))) }
+	run := func(m *Meeting) {
+		for !m.Ready() {
+			if r := must(m.Step(read())); r != nil {
+				send(r, nil)
+			}
+		}
+	}
+	switch role {
+	case "pack":
+		data := random(2_500_000)
+		p, f := must(NewStoragePlanet(int64(len(data)), time.Minute, "ET")), must(os.Create(path))
+		must(p.Pack(f, io.TeeReader(bytes.NewReader(data), h)))
+		if err := errors.Join(f.Close(), os.WriteFile(path+".planet", []byte(must(p.Save(k))), 0o600)); err != nil {
+			return err
+		}
+	case "own":
+		p := must(LoadStoragePlanet(k, string(must(os.ReadFile(path+".planet")))))
+		m := must(p.Meeting(k, "이순신"))
+		m.Suite = SuiteX25519
+		run(m)
+		for range 3 {
+			send(p.Answer(m, read()))
+		}
+		fmt.Fprintln(os.Stderr, "ok")
+		return nil
+	case "visit":
+		f := must(os.Open(path))
+		v := must(OpenVisitor(f, must(f.Stat()).Size()))
+		m := must(v.Meeting(k, "ET", "이순신"))
+		m.Suite = SuiteX25519
+		send(m.Start())
+		run(m)
+		for i := range v.Pieces() {
+			send(v.Ask(m, i))
+			h.Write(must(v.Read(m, i, read())))
+		}
+	}
+	fmt.Fprintf(os.Stderr, "ok %x\n", h.Sum(nil))
+	return nil
 }
 
 func missing(t *testing.T, what string) {

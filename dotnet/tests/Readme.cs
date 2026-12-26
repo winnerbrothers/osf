@@ -56,7 +56,24 @@ internal static class Readme
         Console.WriteLine(door.HearText(phone.Say("two people")));  // two people
         Console.WriteLine(phone.HearText(door.Finish("opened")));   // opened
         Console.WriteLine(phone.Alive || door.Alive);               // False
+
+        byte[] film = new byte[3_000_000];
+        var planet = new StoragePlanet(film.Length, lifeMs: 8 * 3600_000, recipient: "ET");   // capacity, life, recipient
+        using var packed = new MemoryStream();                      // or File.Create("film.osf")
+        planet.Pack(new MemoryStream(film), packed);
+        
+        var visitor = new Visitor(packed);                          // on ET's device
+        Meeting et = visitor.Meeting(key, me: "ET", owner: "이순신"), owner = planet.Meeting(key, me: "이순신");
+        byte[]? go = et.Start();
+        for (var turn = owner; go != null; turn = turn == owner ? et : owner) go = turn.Step(go);
+        for (var i = 0; i < visitor.Pieces; i++)
+        {
+            var reply = planet.Answer(owner, visitor.Ask(et, i));   // one message each way for every MiB
+            byte[] data = visitor.Read(et, i, reply);
+        }
+        planet.End();                                               // or 8 hours later: no copy can be decrypted any more
+        Console.WriteLine(planet.Alive);                            // False
         // end
     }
-    public const string Output = "hello|True|True|False|True|이순신|이순신|battery 80%|open|two people|opened|False";
+    public const string Output = "hello|True|True|False|True|이순신|이순신|battery 80%|open|two people|opened|False|False";
 }

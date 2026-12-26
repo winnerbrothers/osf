@@ -1,6 +1,7 @@
 """Run the code blocks of the documentation exactly as printed."""
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,4 +29,27 @@ for doc in ("README.md", "docs/API.md", "docs/GUIDE.ko.md"):
         bad = r.returncode or b"Assertion failed" in r.stderr or b"Warning" in r.stdout
         fail += bool(bad)
         print("FAIL" if bad else "ok  ", doc, lang, len(blocks), "blocks", (r.stdout + r.stderr).decode()[-1500:] if bad else "")
+
+# Java: all blocks of java/README.md in one program. Go: every block is part of go/example_test.go, which `go test` runs. .NET has its own test.
+blocks = lambda doc, lang: re.findall(rf"^```{lang}\n(.*?)^```", open(os.path.join(ROOT, doc), encoding="utf-8").read(), re.S | re.M)
+if shutil.which("javac"):
+    lines = "".join(blocks("java/README.md", "java")).split("\n")
+    imports = {l for l in lines if l.startswith("import ")} | {f"import {p}.*;" for p in ("org.winnerbrothers.osf", "java.io", "java.nio.file", "java.util")}
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "T.java"), "w", encoding="utf-8") as f:
+            f.write("\n".join(sorted(imports)) + "\npublic class T { public static void main(String[] a) throws Exception {\n"
+                    + "\n".join(l for l in lines if not l.startswith("import ")) + "\n} }\n")
+        with open(os.path.join(d, "a.txt"), "w") as f:       # the file that the page encrypts
+            f.write("x")
+        src = [os.path.join(p, x) for p, _, files in os.walk(os.path.join(ROOT, "java", "src", "main")) for x in files if x.endswith(".java")]
+        r = subprocess.run(["javac", "-encoding", "UTF-8", "-d", ".", "T.java", *src], cwd=d, capture_output=True)
+        r = r if r.returncode else subprocess.run(["java", "-cp", ".", "T"], cwd=d, capture_output=True, timeout=60)
+    fail += bool(r.returncode)
+    print("FAIL" if r.returncode else "ok  ", "java/README.md", (r.stdout + r.stderr).decode()[-1500:] if r.returncode else "")
+plain = lambda s: re.sub(r"[ \t]+", " ", re.sub(r"^[ \t]+", "", s, flags=re.M))       # gofmt aligns comments differently in a function
+example = plain(open(os.path.join(ROOT, "go", "example_test.go"), encoding="utf-8").read())
+for b in blocks("go/README.md", "go"):
+    if plain(b) not in example:
+        fail += 1
+        print("FAIL go/README.md: not in example_test.go:", b)
 sys.exit(bool(fail))

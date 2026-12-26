@@ -34,8 +34,8 @@ public sealed class Meeting
     private double _heard;
     internal string? User, Enrolled;                                         // set by LoginMeetings: the user and the stored key it was made with
 
-    private Meeting(Link link, string? act, byte[] data, HashSet<string>? allowed, long? idleMs) =>
-        (_link, Act, Data, _allowed, _idleMs) = (link, act, data, allowed, idleMs);
+    private Meeting(Link link, string peer, string? act, byte[] data, HashSet<string>? allowed, long? idleMs) =>
+        (_link, Peer, Act, Data, _allowed, _idleMs) = (link, peer, act, data, allowed, idleMs);
 
     /// <summary>The side that asks for the act.</summary>
     /// <param name="key">the shared key</param>
@@ -52,7 +52,7 @@ public sealed class Meeting
     {
         var a = Bits.Utf8(act);
         if (a.Length is < 1 or > 64 || Encoding.UTF8.GetString(a) != act) throw new ArgumentException("an act has a name of 1 to 64 bytes");
-        return new(Link.Connect(key, me, peer, deltaMs, activeMs, maxRttMs), act, data.ToArray(), null, idleMs);
+        return new(Link.Connect(key, me, peer, deltaMs, activeMs, maxRttMs), peer, act, data.ToArray(), null, idleMs);
     }
     /// <inheritdoc cref="Request(Key, string, string, string, ReadOnlySpan{byte}, long?, long, long, double?)"/>
     public static Meeting Request(Key key, string me, string peer, string act, string data,
@@ -63,8 +63,9 @@ public sealed class Meeting
     /// <param name="allowedActs">the acts this side agrees to; any other ends the meeting</param>
     public static Meeting Accept(Key key, string me, string peer, IEnumerable<string> allowedActs,
         long? idleMs = 60_000, long deltaMs = 2000, long activeMs = 3600_000, double? maxRttMs = null) =>
-        new(Link.Accept(key, me, peer, deltaMs, activeMs, maxRttMs), null, [], new(allowedActs, StringComparer.Ordinal), idleMs);
+        new(Link.Accept(key, me, peer, deltaMs, activeMs, maxRttMs), peer, null, [], new(allowedActs, StringComparer.Ordinal), idleMs);
 
+    internal string Peer { get; }
     /// <summary>What is asked for. On the accepting side null until <see cref="Ready"/>.</summary>
     public string? Act { get; private set; }
     /// <summary>What was sent together with the act. On the accepting side empty until <see cref="Ready"/>.</summary>

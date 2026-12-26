@@ -4,7 +4,7 @@ declare(strict_types=1);
 error_reporting(E_ALL);
 set_error_handler(function ($n, $m, $f, $l) { if (error_reporting() & $n) throw new ErrorException($m, 0, $n, $f, $l); return false; });
 require __DIR__ . '/osf.php';
-use OSF\{Channel, FileStore, Key, Link, LoginClient, LoginServer, PdoStore, PlanetToken, Rejected, Meeting};
+use OSF\{Channel, FileStore, Key, Link, LoginClient, LoginServer, PdoStore, PlanetToken, Rejected, Meeting, StoragePlanet, Visitor, Space};
 
 $n = 0; $fail = 0;
 function ok(bool $c, string $what): void { global $n, $fail; $n++; if (!$c) { $fail++; echo "FAIL $what\n"; } }
@@ -176,6 +176,47 @@ if (extension_loaded('sodium')) {
     ok(refused(fn() => Meeting::thaw(osf_new_key(), $box)) && refused(fn() => $a->freeze($mk)), 'frozen state is encrypted');
     foreach (['', str_repeat('가', 22), "\xff"] as $act) { try { Meeting::request($k, 'b', 'a', $act); ok(false, 'bad act name'); } catch (InvalidArgumentException) { ok(true, ''); } }
     try { Meeting::request($k, 'b', 'a', 'x')->say('early'); ok(false, 'early'); } catch (OSF\OsfException) { ok(true, ''); }
+}
+if (extension_loaded('sodium')) {                         // storage planets
+    $mem = function (string $s) { $f = fopen('php://temp', 'w+b'); fwrite($f, $s); rewind($f); return $f; };
+    $P = StoragePlanet::PIECE; $k = osf_new_key();
+    $pack = function (StoragePlanet $p, string $data) use ($mem): string { $o = $mem(''); if ($p->pack($mem($data), $o) !== strlen($data)) throw new Exception('length'); return stream_get_contents($o, null, 0); };
+    // Holds a meeting about the file and returns the visitor, both sides and a function that reads one piece.
+    $visit = function (StoragePlanet $p, string $file, string $who = 'ET', ?string $key = null) use ($mem, $k): array {
+        $v = new Visitor($mem($file)); $b = $v->meeting($key ?? $k, $who, '이순신', idleMs: 5000); $a = $p->meeting($k, '이순신', idleMs: 5000);
+        for ($m = $b->start(); ($m = $a->step($m)) !== null;) $m = $b->step($m);
+        return [fn(int $i) => $v->read($b, $i, $p->answer($a, $v->ask($b, $i))), $v, $b, $a];
+    };
+    foreach ([0, 1, $P - 1, $P, $P + 1, 2 * $P + 1234] as $size) {
+        $data = $size ? random_bytes($size) : ''; $p = new StoragePlanet($size, 60_000, 'ET'); [$read, $v] = $visit($p, $pack($p, $data));
+        ok($v->id === $p->id && $v->pieces === max(1, intdiv($size + $P - 1, $P)) && implode('', array_map($read, range(0, $v->pieces - 1))) === $data, "stored $size");
+        foreach ([-1, $v->pieces] as $i) { try { $read($i); ok(false, 'no such piece'); } catch (OutOfRangeException) { ok(true, ''); } }
+    }
+    $file = $pack($p = new StoragePlanet(strlen($data), 60_000, 'ET'), $data); $S = $P + 16;
+    ok(refused(fn() => $visit($p, $file, '김좌진')) && refused(fn() => $visit($p, $file, 'ET', osf_new_key())), 'only the recipient');
+    $other = new StoragePlanet(1, 60_000, 'ET');          // the id may be public: another partner of the owner must not get the keys
+    foreach ([['김좌진', 'osf.storage', $p->id, 8], ['ET', '열기', $p->id, 8], ['ET', 'osf.storage', $other->id, 8], ['ET', 'osf.storage', $p->id, 7]] as $i => [$who, $act, $id, $len]) {
+        [$b, $a] = $meet($k, $who, '이순신', $act, $id); $q = $b->say(str_repeat("\0", $len));
+        ok(refused(fn() => $p->answer($a, $q)) && !$a->alive(), "wrong question $i");
+    }
+    $x = $file; $x[100] = chr(ord($x[100]) ^ 1);
+    foreach ([[$x, 0], [substr($file, 0, 24 + 2 * $S), 1], [substr($file, 0, -1), 2], [$file . 'x', 2], [substr($file, 0, 24) . substr($file, 24 + $S, $S) . substr($file, 24, $S) . substr($file, 24 + 2 * $S), 0], [substr($file, 0, 24), 0]] as $i => [$bad, $piece])
+        ok(refused(fn() => $visit($p, $bad)[0]($piece)), "damaged file $i");
+    foreach (['', substr($file, 0, 23), 'OSFFILE' . "\n" . substr($file, 8)] as $bad) ok(refused(fn() => new Visitor($mem($bad))), 'format');
+    $box = $p->save($k); $q = StoragePlanet::load($k, $box); [$read] = $visit($q, $file);
+    ok($read(2) === substr($data, 2 * $P) && [$q->size, $q->recipient, $q->born, $q->lifeMs] === [$p->size, 'ET', $p->born, 60_000], 'saved and loaded');
+    ok(refused(fn() => StoragePlanet::load(osf_new_key(), $box)), 'loaded with another key');
+    $q->end(); ok(refused(fn() => $read(0)) && !$q->alive() && refused(fn() => $q->save($k)), 'ended early');
+    $threw = function (callable $f, string $class): bool { try { $f(); return false; } catch (Throwable $e) { return get_class($e) === $class; } };
+    ok($threw(fn() => $pack($p, 'x'), OSF\OsfException::class) && $threw(fn() => $pack(new StoragePlanet(3, 1000, 'ET'), 'four'), OSF\OsfException::class) && $threw(fn() => $other->save($k), OSF\OsfException::class), 'loaded once, size, saved only when loaded');
+    ok($threw(fn() => clone $other, Error::class), 'no second copy with the same keys');
+    $slow = new StoragePlanet(1, 60_000, 'ET'); (new ReflectionProperty($slow, 'end'))->setValue($slow, 0.0); ok(!$slow->alive(), 'the clock was set back during its life');
+    foreach ([[-1, 1, 'ET'], [1, 0, 'ET'], [1, 1, ''], [1, 1, 'a|b'], [1, 1, "\xff"], [PHP_INT_MAX, 1, 'ET']] as $args) ok($threw(fn() => new StoragePlanet(...$args), InvalidArgumentException::class), 'bad planet');
+    ok($threw(fn() => serialize($p), OSF\OsfException::class) && !str_contains(print_r($p, true), 'seed'), 'the seed stays inside');
+    $p = new StoragePlanet(1, 700, 'ET'); [$read] = $visit($p, $pack($p, '1')); $box = $p->save($k); ok($read(0) === '1', 'before the end of its life');
+    usleep(800_000); ok(!$p->alive() && refused(fn() => $read(0)) && refused(fn() => StoragePlanet::load($k, $box)), 'gone after its life');
+    $s = new Space(100); $p = $s->create(60, 60_000, 'ET'); ok($threw(fn() => $s->create(41, 1000, 'ET'), OSF\OsfException::class) && $s->free() === 40, 'space');
+    $p->end(); ok($s->free() === 100 && round((new StoragePlanet(10 ** 14, 1, 'ET'))->radius()) == 28794, 'space given back, radius');
 }
 {   // a removed user has no session, not even from a login begun before, and cannot log in
     $S = 'https://bank.example'; $s = new LoginServer(osf_new_key(), new FileStore("$dir/gone"), site: $S); $key = osf_new_key(); $s->enroll('안중근', $key);

@@ -150,10 +150,10 @@ impl Drop for Link { fn drop(&mut self) { self.wipe() } }
 const DEAD: u8 = 99;
 const HANDSHAKE_US: u64 = 30_000_000;   // a handshake must finish within this time
 
+pub(crate) fn valid_id(s: &str) -> bool { !s.is_empty() && s.chars().count() <= 128 && !s.contains(['|', '\n']) }
 impl Link {
     fn new(key: &Key, me: &str, peer: &str, ini: bool, opt: LinkOptions) -> Result<Link> {
-        let bad = |s: &str| s.is_empty() || s.chars().count() > 128 || s.contains(['|', '\n']);
-        if bad(me) || bad(peer) || me == peer { return Err(Error::Usage) }
+        if !valid_id(me) || !valid_id(peer) || me == peer { return Err(Error::Usage) }
         Ok(Link { k: key.clone(), me: me.into(), peer: peer.into(), ini, opt, n: 0, x: None, m1: String::new(), tb: 0, ta: 0, start: 0, mono: 0,
             rtt: None, peer_at: (0, 0), th: [0; 32], prk: [0; 32], hs_a: [0; 32], hs_b: [0; 32], t1: None, t2: None, channel: None })
     }
@@ -315,13 +315,13 @@ fn check(m: &str, tok: Option<&PlanetToken>, latest: u64) -> Result<()> {
 }
 
 // The two JSON envelopes hold exactly two string members, so a tiny parser is enough.
-fn json_out(m: &str, name: &str, v: &str) -> Vec<u8> {
-    let mut s = String::from("{\"m\":\"");
+fn json_out(m: &str, name: &str, v: &str) -> Vec<u8> { format!("{{\"m\":\"{}\",\"{name}\":\"{v}\"}}", json_quote(m)).into_bytes() }
+pub(crate) fn json_quote(m: &str) -> String {
+    let mut s = String::with_capacity(m.len() + 8);
     for c in m.chars() {
         match c { '"' | '\\' => { s.push('\\'); s.push(c) } c if c < ' ' => s.push_str(&format!("\\u{:04x}", c as u32)), c => s.push(c) }
     }
-    s.push_str(&format!("\",\"{name}\":\"{v}\"}}"));
-    s.into_bytes()
+    s
 }
 fn json_in(s: &str, second: &str) -> Result<(String, String)> {
     let mut it = s.chars().peekable();
@@ -343,7 +343,7 @@ fn json_in(s: &str, second: &str) -> Result<(String, String)> {
     if it.next().is_some() { return Err(Error::Malformed) }
     m.zip(v).ok_or(Error::Malformed)
 }
-fn json_str(it: &mut core::iter::Peekable<core::str::Chars>) -> Result<String> {
+pub(crate) fn json_str(it: &mut core::iter::Peekable<core::str::Chars>) -> Result<String> {
     let mut s = String::new();
     let hex4 = |it: &mut core::iter::Peekable<core::str::Chars>| (0..4).try_fold(0u32, |n, _| it.next().and_then(|c| c.to_digit(16)).map(|d| n << 4 | d)).ok_or(Error::Malformed);
     loop {

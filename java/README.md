@@ -120,6 +120,31 @@ the end every call that needs the planets throws `Rejected` with the reason "the
 If the last message is lost, one side does not learn the result. Put an identifier in the data of an act that must not be
 carried out twice.
 
+## Storage planet
+
+Data with a limited life. The size of the planet is its capacity. The packed file may be copied anywhere; its keys come only from the
+planet, which stays with the owner.
+
+```java
+Path film = Files.write(Path.of("film.mp4"), new byte[3_000_000]), packed = Path.of("film.osf");
+StoragePlanet planet = new StoragePlanet(Files.size(film), 8 * 3600_000L, "ET");   // capacity, 8 hours, recipient
+try (InputStream in = Files.newInputStream(film); OutputStream out = Files.newOutputStream(packed)) { planet.pack(in, out); }
+
+try (Visitor visitor = Visitor.open(packed)) {                // on ET's device
+    Meeting et = visitor.meeting(key, "ET", "이순신"), owner = planet.meeting(key, "이순신");
+    byte[] s = et.start();
+    for (Meeting to = owner; s != null; to = to == owner ? et : owner) s = to.step(s);
+    for (long i = 0; i < visitor.pieces(); i++) {
+        byte[] reply = planet.answer(owner, visitor.ask(et, i));  // one message each way for every MiB
+        byte[] data = visitor.read(et, i, reply);
+    }
+}
+planet.end();                                                 // or 8 hours later: no copy can be decrypted any more
+```
+
+The owner must be reachable while the data is read. What the recipient has read before the end stays with the recipient.
+`planet.save(key)` and `StoragePlanet.load(key, text)` keep a planet between two runs of a program.
+
 ## Errors
 
 Whatever is refused throws an `OsfException`, usually `OsfException.Rejected` with a `reason()`. `verify`, `login` and `whoami`

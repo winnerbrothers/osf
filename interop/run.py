@@ -4,7 +4,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -56,17 +55,6 @@ def meet(pair):
     return good, f"meeting {a} -> {b}", info
 
 
-def store(pair):
-    a, b = pair
-    k = osf.new_key()
-    with tempfile.TemporaryDirectory() as d:
-        path = os.path.join(d, "f")
-        own = RUN[a] + ["store" + EXT[a], "own", k, path]
-        # the visitor needs the file, so it starts when the owner has written it
-        good, info = talk(own, [sys.executable, "after.py", path] + RUN[b] + ["store" + EXT[b], "visit", k, path])
-    return good, f"storage {a} -> {b}", info
-
-
 def call(lang, *args):
     p = subprocess.run(CALL[lang] + [json.dumps(args)], cwd=HERE, capture_output=True, timeout=50)
     if p.returncode:
@@ -98,7 +86,7 @@ def data(pair):
 
 
 jobs = [(link, p) for p in itertools.product(LANG, LANG)] + [(data, p) for p in itertools.product(CALL, CALL)]
-jobs += [(meet, p) for p in itertools.product(MEET, MEET)] + [(store, p) for p in itertools.product(('python', 'js'), repeat=2)]
+jobs += [(meet, p) for p in itertools.product(MEET, MEET)]
 with ThreadPoolExecutor(4) as ex:
     res = list(ex.map(lambda j: j[0](j[1]), jobs))
 for good, name, info in res:

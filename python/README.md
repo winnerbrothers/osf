@@ -62,9 +62,9 @@ turned on by the next attempt and is destroyed when the act ends.
 
 | | Python | PHP | JavaScript | Java | .NET | Go | Rust | C |
 |---|---|---|---|---|---|---|---|---|
-| Meeting | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
-| Login server: two planets per login | ✓ | ✓ | ✓ | – | – | – | – | – |
-| Storage planet | ✓ | – | ✓ | – | – | – | – | – |
+| Meeting | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Login server: two planets per login | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
+| Storage planet | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Login server and client: registered planet | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
 | Device link, X25519 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Device link, X25519 + ML-KEM-768 | ✓ | – | – | – | – | ✓ | – | – |
@@ -108,7 +108,8 @@ come from the random generator of the operating system, so they cannot be comput
 1. The requester asks. 2. The accepting side sends a new planet. 3. The requester sends the position it predicts for a given time.
 4. The accepting side compares and allows the connection. 5. and 6. The same in the other direction. 7. The act.
 
-Steps 1 to 6 follow claim 9 of patent application WO 2025/127469 A1. Position, axis and rates of both planets, together with a
+In the author's opinion the order of steps 1 to 6 follows claim 9 of patent application WO 2025/127469 A1; the key exchange and the
+encryption are additions. Position, axis and rates of both planets, together with a
 one-time key exchange, give the keys of the channel. Every frame has a key of its own, taken from the state of the sender's planet
 at that time.
 
@@ -117,6 +118,10 @@ replaces SHA-256 with SHA3-256 or BLAKE2s, and AES-GCM with ChaCha20-Poly1305, a
 do not change. With HMAC-SHA-256 alone and no protocol, replay, reflection, reuse for another purpose and a fake server all
 succeed. The parts still matter: secrecy and unforgeability rest on them, and the rotation, which is how the protocol
 represents time, does not make them stronger. The [specification](https://github.com/winnerbrothers/osf/blob/main/spec/OSF.md) says exactly what is computed.
+
+The logic of the meeting and of the login is **machine-checked** with ProVerif for any number of simultaneous sessions: an act is
+carried out only as requested and once, and its data stay secret even if the registered key leaks later. [`formal/`](https://github.com/winnerbrothers/osf/blob/main/formal/README.md) has the models, what
+each part contributes, and what they do not cover.
 
 ## What it does not do
 
@@ -136,7 +141,10 @@ Details: [SECURITY.md](https://github.com/winnerbrothers/osf/blob/main/SECURITY.
 ```bash
 osf attack               # after pip install: runs 12 attacks against your copy
 python tools/independence.py   # other hash, other cipher, same protocol
+PROVERIF=/path/to/proverif formal/run.sh   # the machine-checked models
 bash tools/check.sh      # from a checkout: Python, PHP, JavaScript, Rust and C with each other
+python tools/acts.py quick     # the measurements of the paper: acts, attacks, cost
+python tools/measure.py 2      # the measurements of the paper: tags, login, link, frames
 ```
 
 `tools/check.sh` compares every language with the same [known answers](https://github.com/winnerbrothers/osf/blob/main/kat/vectors.json), connects every pair of languages
@@ -155,7 +163,7 @@ and Go run the same known answers, links and damaged inputs against Python, PHP 
 | in Go | `cd go && go run ./examples/weblogin` → http://localhost:8425 |
 | in C# | `dotnet run --project examples/dotnet/WebLogin` → http://localhost:8426 |
 | Drone link with loss, attacker and jamming over UDP | `python examples/python/drone_link.py` |
-| C | [examples/c/hello.c](https://github.com/winnerbrothers/osf/blob/main/examples/c/hello.c) |
+| C | [examples/c/hello.c](https://github.com/winnerbrothers/osf/blob/main/examples/c/hello.c) · [examples/c/meeting.c](https://github.com/winnerbrothers/osf/blob/main/examples/c/meeting.c) |
 
 ## Licence
 

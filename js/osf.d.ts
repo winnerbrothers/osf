@@ -151,6 +151,8 @@ export class StoragePlanet {
   pack(data: Blob | Uint8Array): Promise<Blob>
   meeting(key: string | Key, me: string, opt?: MeetingOptions): Meeting
   answer(m: Meeting, msg: Uint8Array): Promise<Uint8Array>
+  save(key: string | Key): Promise<string>
+  static load(key: string | Key, text: string): Promise<StoragePlanet>
   end(): void
 }
 export class Visitor {

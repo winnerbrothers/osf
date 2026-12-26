@@ -140,7 +140,13 @@ def fuzz(*_):
     return out
 
 
-jobs = [(fuzz, "java", "all")]
+def storage(*_):
+    p = subprocess.run([sys.executable, "storage.py", "java", *JAVA], cwd=HERE, capture_output=True, timeout=200)
+    assert p.returncode == 0, p.stdout.decode() + p.stderr.decode()
+    return p.stdout.decode().strip()
+
+
+jobs = [(fuzz, "java", "all"), (storage, "java", "all")]
 for x in PEER:
     jobs += [(link, *p) for p in dict.fromkeys([("java", x), (x, "java")])]
 for x in MEET:

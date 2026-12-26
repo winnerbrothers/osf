@@ -298,9 +298,13 @@ func ConnectLink(key *Key, me, peer string) (*Link, error) { return newLink(key,
 // AcceptLink is for the device that waits for the connection.
 func AcceptLink(key *Key, me, peer string) (*Link, error) { return newLink(key, me, peer, false) }
 
+func validID(id string) bool {
+	return id != "" && utf8.ValidString(id) && utf8.RuneCountInString(id) <= 128 && !strings.ContainsAny(id, "|\n")
+}
+
 func newLink(key *Key, me, peer string, connecting bool) (*Link, error) {
 	for _, id := range []string{me, peer} {
-		if id == "" || !utf8.ValidString(id) || utf8.RuneCountInString(id) > 128 || strings.ContainsAny(id, "|\n") {
+		if !validID(id) {
 			return nil, errors.New("osf: bad device id")
 		}
 	}

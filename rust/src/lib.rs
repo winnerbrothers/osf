@@ -22,9 +22,11 @@ extern crate alloc;
 mod core_;
 mod link;
 mod meeting;
+mod storage;
 #[cfg(feature = "std")]
 mod ffi;
 
 pub use core_::*;
 pub use link::*;
 pub use meeting::*;
+pub use storage::*;

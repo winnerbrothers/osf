@@ -86,6 +86,70 @@ static void meetings(const char *key, const char *key2) {
     OK(osf_meeting_data(NULL, o, 64) == OSF_BAD_ARGUMENT && osf_meeting_planets(NULL, p1, 130) == OSF_BAD_ARGUMENT && !osf_meeting_ready(NULL) && !osf_meeting_alive(NULL));
     osf_meeting_end(NULL); osf_meeting_free(NULL);
 }
+static void storage(const char *key, const char *key2) {
+    const char *acts[] = {OSF_STORAGE_ACT};
+    const size_t sizes[] = {0, 1, OSF_PIECE - 1, OSF_PIECE, OSF_PIECE + 1, 2 * OSF_PIECE + 77};
+    OK(!osf_storage_new(1, 0, "ET") && !osf_storage_new(1, 1, "") && !osf_storage_new(1, 1, NULL) && !osf_storage_new(UINT64_MAX, 1, "ET"));
+    for (size_t c = 0; c < sizeof sizes / sizeof *sizes; c++) {
+        size_t size = sizes[c], pieces = size ? (size + OSF_PIECE - 1) / OSF_PIECE : 1, total = OSF_STORAGE_HEAD + size + 16 * pieces;
+        uint8_t *data = malloc(size + 1), *file = malloc(total), *at = file + OSF_STORAGE_HEAD;
+        for (size_t i = 0; i < size; i++) data[i] = (uint8_t)(i * 7 + (i >> 12));
+        osf_storage *p = osf_storage_new(size, 60000, "ET");
+        char *saved = malloc(OSF_STORAGE_SAVE_SIZE(2));
+        OK(p && osf_storage_alive(p) && osf_storage_save(p, key, saved, OSF_STORAGE_SAVE_SIZE(2)) == OSF_USAGE);
+        OK(osf_storage_head(p, file, OSF_STORAGE_HEAD - 1) == OSF_TOO_SMALL && osf_storage_head(p, file, OSF_STORAGE_HEAD) == OSF_STORAGE_HEAD);
+        for (size_t i = 0; i < pieces; i++) {
+            size_t len = i + 1 < pieces ? OSF_PIECE : size - i * OSF_PIECE;
+            OK(osf_storage_pack(p, data + i * OSF_PIECE, len, i + 1 == pieces, at, len + 15) == OSF_TOO_SMALL);
+            OK(osf_storage_pack(p, data + i * OSF_PIECE, len, i + 1 == pieces, at, len + 16) == (int64_t)len + 16);
+            at += len + 16;
+        }
+        OK(at == file + total && osf_storage_pack(p, data, 0, 1, file, total) == OSF_USAGE);
+        OK(osf_storage_save(p, key, saved, 10) == OSF_TOO_SMALL && osf_storage_save(p, key, saved, OSF_STORAGE_SAVE_SIZE(2)) > 0);
+        osf_storage_free(p);
+        OK(!osf_storage_load(key2, saved) && !osf_storage_load(key, "x") && !osf_storage_load(key, NULL));
+        p = osf_storage_load(key, saved);
+        OK(p && !osf_visitor_open(file, 23, total) && !osf_visitor_open(file + 1, OSF_STORAGE_HEAD, total) && !osf_visitor_open(NULL, 24, total) && !osf_visitor_open(file, 24, 23));
+        osf_visitor *v = osf_visitor_open(file, OSF_STORAGE_HEAD, total);
+        OK(v && osf_visitor_pieces(v) == (int64_t)pieces);
+        osf_meeting *b = osf_visitor_meeting(v, key, "ET", "owner", 2000, 60000, 0, 60000), *a = osf_meeting_accept(key, "owner", "ET", acts, 1, 2000, 60000, 0, 60000);
+        OK(met(b, a, OSF_MSG_MAX, 0) == 0);
+        uint8_t ask[OSF_FRAME_SIZE(8)], *reply = malloc(OSF_FRAME_SIZE(32));
+        OK(osf_visitor_ask(v, b, pieces, ask, sizeof ask) == OSF_USAGE && osf_visitor_ask(v, b, 0, ask, sizeof ask - 1) == OSF_TOO_SMALL);
+        for (size_t i = pieces; i-- > 0;) {
+            size_t len = i + 1 < pieces ? OSF_PIECE : size - i * OSF_PIECE, off = OSF_STORAGE_HEAD + i * (OSF_PIECE + 16);
+            uint8_t *out = malloc(len + 1), *sealed = malloc(len + 16);
+            memcpy(sealed, file + off, len + 16);
+            for (int alter = 1; alter >= 0; alter--) {
+                sealed[len + 3] ^= (uint8_t)alter;
+                OK(osf_visitor_ask(v, b, i, ask, sizeof ask) == (int64_t)sizeof ask);
+                OK(osf_storage_answer(p, a, ask, sizeof ask, reply, OSF_FRAME_SIZE(32) - 1) == OSF_TOO_SMALL);
+                OK(osf_storage_answer(p, a, ask, sizeof ask, reply, OSF_FRAME_SIZE(32)) == OSF_FRAME_SIZE(32));
+                if (len) OK(osf_visitor_read(v, b, i, reply, OSF_FRAME_SIZE(32), sealed, len + 16, out, len - 1) == OSF_TOO_SMALL);
+                int64_t r = osf_visitor_read(v, b, i, reply, OSF_FRAME_SIZE(32), sealed, len + 16, out, len);
+                OK(alter ? r == OSF_FORGED : r == (int64_t)len && !memcmp(out, data + i * OSF_PIECE, len));
+                sealed[len + 3] ^= (uint8_t)alter;
+            }
+            free(out); free(sealed);
+        }
+        osf_visitor_ask(v, b, 0, ask, sizeof ask);
+        osf_storage_end(p);
+        OK(!osf_storage_alive(p) && osf_storage_save(p, key, saved, OSF_STORAGE_SAVE_SIZE(2)) == OSF_DEAD);
+        OK(osf_storage_answer(p, a, ask, sizeof ask, reply, OSF_FRAME_SIZE(32)) == 34 && !osf_meeting_alive(a));       /* ended early */
+        OK(osf_visitor_read(v, b, 0, reply, 34, file + 24, 16, data, 0) == OSF_DEAD && !osf_meeting_alive(b));
+        osf_meeting_free(a); osf_meeting_free(b); osf_visitor_free(v); osf_storage_free(p);
+        free(reply); free(saved); free(data); free(file);
+    }
+    osf_storage *p = osf_storage_new(3, 60000, "ET");                                                              /* a meeting about something else */
+    osf_meeting *b = osf_meeting_request(key, "ET", "owner", OSF_STORAGE_ACT, (const uint8_t *)"0123456789abcdef", 16, 2000, 60000, 0, 0);
+    osf_meeting *a = osf_meeting_accept(key, "owner", "ET", acts, 1, 2000, 60000, 0, 0);
+    uint8_t ask[OSF_FRAME_SIZE(8)], reply[OSF_FRAME_SIZE(32)];
+    OK(met(b, a, OSF_MSG_MAX, 0) == 0 && osf_meeting_say(b, reply, 8, ask, sizeof ask) > 0);
+    OK(osf_storage_answer(p, a, ask, sizeof ask, reply, sizeof reply) == OSF_MALFORMED && !osf_meeting_alive(a));
+    osf_meeting_free(a); osf_meeting_free(b); osf_storage_free(p); osf_storage_free(NULL); osf_visitor_free(NULL); osf_storage_end(NULL);
+    OK(!osf_storage_alive(NULL) && osf_storage_head(NULL, ask, 24) == OSF_BAD_ARGUMENT && osf_storage_pack(NULL, ask, 1, 1, reply, 17) == OSF_BAD_ARGUMENT);
+    OK(osf_storage_answer(NULL, NULL, ask, 1, reply, sizeof reply) == OSF_BAD_ARGUMENT && osf_visitor_pieces(NULL) == OSF_BAD_ARGUMENT && !osf_visitor_meeting(NULL, key, "a", "b", 1, 1, 0, 0));
+}
 int main(void) {
     char *key = malloc(OSF_KEY_SIZE), *key2 = malloc(OSF_KEY_SIZE), *sig = malloc(OSF_SIGNATURE_SIZE), *tag = malloc(OSF_TAG_SIZE);
     OK(strlen(osf_version()) >= 5);
@@ -147,6 +211,7 @@ int main(void) {
     OK(osf_link_step(NULL, m, 1, out, 64) < 0 && osf_link_hello(NULL, out, 64) < 0 && !osf_link_is_open(NULL));
     osf_new_key(key2, OSF_KEY_SIZE);
     meetings(key, key2);
+    storage(key, key2);
     free(key); free(key2); free(sig); free(tag);
     printf("%d checks, %d failed\n", n, bad);
     return bad != 0;

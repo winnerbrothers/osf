@@ -26,6 +26,7 @@ if (args.Length > 0)
     try
     {
         if (args is ["login", ..]) return await LoginPeer(args);
+        if (args.Length == 3) return StorePeer(args);
         if (args.Length == 4) return args[0] is "request" or "admit" ? MeetingPeer(args) : Peer(args);
         Console.Write(args[0].StartsWith('[') ? Call(args[0]) : Fuzz(args[0]));
         return 0;
@@ -43,7 +44,7 @@ string key = Osf.NewKey(), other = Osf.NewKey();
 const string Altered = "wrong key or altered data";
 
 var parts = new (string Name, Func<Task> Run)[] { ("known answers", Kat), ("data", Data), ("login", Login), ("transactions", Tx),
-    ("link", Handshake), ("channel", Frames), ("meeting", Meetings), ("login by meeting", LoginByMeeting), ("readme", ReadmeSame) };
+    ("link", Handshake), ("channel", Frames), ("meeting", Meetings), ("login by meeting", LoginByMeeting), ("storage planet", Storage), ("readme", ReadmeSame) };
 await Task.WhenAll(parts.Select(p => Task.Run(async () =>
 {
     try { await p.Run(); } catch (Exception e) { Ok(false, $"{p.Name}: {e}"); }
@@ -411,6 +412,81 @@ async Task LoginByMeeting()
     Ok(!await s.HoldsAsync(gone) && await s.SessionAsync(gone) == null, "removed user");
 }
 
+async Task Storage()
+{
+    const int piece = 1 << 20, box = piece + 16;
+    const string why = "wrong key, altered or truncated file", gone = "the planet is gone";
+    string k = Osf.NewKey();
+    byte[] Packed(StoragePlanet p, byte[] data)
+    {
+        var o = new MemoryStream();
+        Ok(p.Pack(new MemoryStream(data), o) == data.Length, "packed length");
+        return o.ToArray();
+    }
+    // a meeting about the file, and a function that reads one piece
+    (Func<long, byte[]> Read, Visitor V, Meeting A) Visit(StoragePlanet p, byte[] file, string who = "ET", string? withKey = null)
+    {
+        var v = new Visitor(new MemoryStream(file));
+        var (b, a) = Meet(v.Meeting(withKey ?? k, who, "이순신"), p.Meeting(k, "이순신"));
+        return (i => v.Read(b, i, p.Answer(a, v.Ask(b, i))), v, a);
+    }
+    byte[] data = [];
+    foreach (var size in new[] { 0, 1, piece - 1, piece, piece + 1, 2 * piece, 2 * piece + 1234 })
+    {
+        data = RandomNumberGenerator.GetBytes(size);
+        var (p, all) = (new StoragePlanet(size, 60_000, "ET"), new MemoryStream());
+        var (read, v, _) = Visit(p, Packed(p, data));
+        for (var i = 0; i < v.Pieces; i++) all.Write(read(i));
+        Ok(all.ToArray().AsSpan().SequenceEqual(data) && v.Id.SequenceEqual(p.Id) && v.Pieces == Math.Max(1, (size + piece - 1) / piece), $"stored {size}");
+        foreach (var i in new[] { -1, v.Pieces }) try { read(i); Ok(false, "no such piece"); } catch (ArgumentOutOfRangeException) { Ok(true, ""); }
+    }
+    StoragePlanet planet = new(data.Length, 60_000, "ET"), other = new(1, 60_000, "ET");
+    var file = Packed(planet, data);
+    Ok(Refusal(() => Visit(planet, file, "김좌진")) == "wrong suite or identity" && Refusal(() => Visit(planet, file, "ET", Osf.NewKey())) == "request not authentic", "only the recipient");
+    // the id may be public: another partner of the owner must not get the keys, nor the recipient those of another planet
+    foreach (var (who, act, id, n) in new[] { ("김좌진", StoragePlanet.Act, planet.Id, 8), ("ET", "열기", planet.Id, 8), ("ET", StoragePlanet.Act, other.Id, 8), ("ET", StoragePlanet.Act, planet.Id, 7) })
+    {
+        var (b, a) = Meet(Meeting.Request(k, who, "이순신", act, id), Meeting.Accept(k, "이순신", who, [act]));
+        Ok(Refusal(() => planet.Answer(a, b.Say(new byte[n]))) == "malformed" && !a.Alive, "wrong question by " + who);
+    }
+    var altered = (byte[])file.Clone();
+    altered[100] ^= 1;
+    byte[] swapped = [.. file[..24], .. file[(24 + box)..(24 + 2 * box)], .. file[24..(24 + box)], .. file[(24 + 2 * box)..]];
+    foreach (var (bad, i) in new[] { (altered, 0), (swapped, 0), (file[..(24 + 2 * box)], 1), (file[..^1], 2), ([.. file, 0], 2), (file[..24], 0) })
+        Ok(Refusal(() => Visit(planet, bad).Read(i)) == why, $"damaged file, piece {i}");
+    foreach (var bad in new[] { [], file[..23], new byte[100] }) Ok(Refusal(() => new Visitor(new MemoryStream(bad))) == "not a storage planet", "format");
+
+    var text = planet.Save(k);
+    var copy = StoragePlanet.Load(k, text);
+    var second = Visit(copy, file);
+    Ok(second.Read(2).SequenceEqual(data[(2 * piece)..]) && (copy.Size, copy.Recipient, copy.EndsMs) == (planet.Size, "ET", planet.EndsMs), "saved and loaded");
+    Ok(Refusal(() => StoragePlanet.Load(Osf.NewKey(), text)) != null, "loaded with another key");
+    var seed = (byte[])Field(copy, "_seed")!;
+    copy.End();
+    Ok(Refusal(() => second.Read(0)) == gone && !second.A.Alive && !copy.Alive && seed.All(x => x == 0) && Refusal(() => copy.Save(k)) == gone, "ended early");
+    foreach (var (f, message) in new (Action, string)[] { (() => Packed(planet, data), "the planet is already loaded"), (() => Packed(new(3, 1000, "ET"), new byte[4]), "the planet is too small for this data"),
+                 (() => other.Save(k), "load the planet with Pack before saving it") })
+        try { f(); Ok(false, message); } catch (OsfError e) { Ok(e.Message == message, e.Message); }
+    foreach (var f in new Action[] { () => _ = new StoragePlanet(-1, 1, "ET"), () => _ = new StoragePlanet(1, 0, "ET"), () => _ = new StoragePlanet(1, 1, ""), () => _ = new StoragePlanet(1, 1, "a|b"), () => _ = new StoragePlanet(1L << 53, 1, "ET") })
+        try { f(); Ok(false, "bad planet"); } catch (ArgumentException) { Ok(true, ""); }
+
+    var slow = new StoragePlanet(1, 60_000, "ET");
+    SetField(slow, "_end", 0.0);
+    Ok(!slow.Alive, "the clock was set back during its life");
+    var brief = new StoragePlanet(1, 1500, "ET");
+    var visit = Visit(brief, Packed(brief, [7]));
+    text = brief.Save(k);
+    Ok(visit.Read(0)[0] == 7, "before the end of its life");
+    await Task.Delay(1600);
+    Ok(Refusal(() => visit.Read(0)) == gone && Refusal(() => StoragePlanet.Load(k, text)) == gone, "after its life");
+
+    var space = new Space(100);
+    var big = space.Create(60, 60_000, "ET");
+    try { space.Create(41, 1000, "ET"); Ok(false, "space"); } catch (OsfError) { Ok(space.Free == 40, "40 bytes free"); }
+    big.End();
+    Ok(space.Free == 100 && Math.Round(new StoragePlanet(100_000_000_000_000, 1, "ET").Radius) == 28794, "space given back, radius");
+}
+
 Task Meetings()
 {
     const string gone = "the planets are gone", early = "the planets have not met yet";
@@ -596,6 +672,35 @@ static int MeetingPeer(string[] a)
         Out(m.Finish("완료"));
     }
     Console.Error.Write($"ok {m.Planets!.Value.Accepting} {m.Planets.Value.Requesting} {(m.Alive ? "alive" : "gone")}\n");
+    return 0;
+}
+
+static int StorePeer(string[] a)
+{
+    void Out(byte[] b) { Console.Out.Write(Hex(b) + "\n"); Console.Out.Flush(); }
+    byte[] In() => UnHex(Console.ReadLine()!.Trim());
+    var (own, saved, data) = (a[0] == "own", a[2] + ".planet", new MemoryStream());
+    if (a[0] == "pack")
+    {
+        data.Write(RandomNumberGenerator.GetBytes(2_500_000));
+        data.Position = 0;
+        var p = new StoragePlanet(data.Length, 60_000, "ET");
+        using (var f = File.Create(a[2])) p.Pack(data, f);
+        File.WriteAllText(saved, p.Save(a[1]));
+    }
+    else
+    {
+        using var f = own ? null : File.OpenRead(a[2]);
+        var p = own ? StoragePlanet.Load(a[1], File.ReadAllText(saved)) : null;
+        var v = own ? null : new Visitor(f!);
+        var m = own ? p!.Meeting(a[1], "이순신") : v!.Meeting(a[1], "ET", "이순신");
+        if (!own) Out(m.Start());
+        while (!m.Ready) if (m.Step(In()) is { } r) Out(r);
+        for (var i = 0; i < 3; i++)
+            if (own) Out(p!.Answer(m, In()));
+            else { Out(v!.Ask(m, i)); data.Write(v.Read(m, i, In())); }
+    }
+    Console.Error.Write(own ? "ok\n" : $"ok {Hex(SHA256.HashData(data.ToArray()))}\n");
     return 0;
 }
 

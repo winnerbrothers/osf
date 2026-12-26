@@ -6,6 +6,8 @@
  * PolyForm Noncommercial 1.0.0; commercial use needs a separate licence (LICENSE-COMMERCIAL.md).
  *
  * Functions return the number of bytes written (without the final NUL), or a negative error code.
+ * One thread at a time per osf_link, osf_meeting, osf_storage and osf_visitor: with two, two messages or pieces could be encrypted with
+ * the same key, which reveals them.
  * Strings are NUL-terminated UTF-8. `aad` and `purpose` must be the same on both sides; use "" for no aad.
  */
 #ifndef OSF_H
@@ -69,6 +71,42 @@ int64_t osf_meeting_hear(osf_meeting *m, const uint8_t *msg, size_t len, uint8_t
 int64_t osf_meeting_finish(osf_meeting *m, const uint8_t *data, size_t len, uint8_t *out, size_t cap);   /* last message; ends the act */
 void osf_meeting_end(osf_meeting *m);                      /* forget both planets and all keys */
 void osf_meeting_free(osf_meeting *m);
+
+/*
+ * Storage planet: as large as the data it carries, with a limited life. The owner keeps it. The packed file is the head and then every
+ * piece; it may be copied anywhere. The recipient asks for the key of each piece in a meeting for the act OSF_STORAGE_ACT. When the life
+ * ends the keys cannot be made any more; what the recipient has read before stays with the recipient. NULL on bad arguments.
+ */
+typedef struct osf_storage osf_storage;
+#define OSF_STORAGE_ACT "osf.storage"
+#define OSF_PIECE ((size_t)1 << 20)                       /* bytes of data in every piece but the last, which may be shorter */
+#define OSF_STORAGE_HEAD 24
+#define OSF_STORAGE_SAVE_SIZE(recipient_len) OSF_ENCRYPT_SIZE(6 * (size_t)(recipient_len) + 200)
+osf_storage *osf_storage_new(uint64_t size, uint64_t life_ms, const char *recipient);                    /* size: most bytes it can carry */
+int64_t osf_storage_head(osf_storage *p, uint8_t *out, size_t cap);
+int64_t osf_storage_pack(osf_storage *p, const uint8_t *data, size_t len, int32_t last, uint8_t *out, size_t cap);   /* next piece; cap: len + 16 */
+/* `last` is 1 for the last piece, which is not empty unless there is no data at all: read ahead when the length is not known. */
+/* `m`: osf_meeting_accept with the recipient as peer and OSF_STORAGE_ACT allowed. Returns the message for the recipient; cap: OSF_FRAME_SIZE(32).
+   After the end of the planet the message carries no key and ends the meeting. */
+int64_t osf_storage_answer(osf_storage *p, osf_meeting *m, const uint8_t *msg, size_t len, uint8_t *out, size_t cap);
+int32_t osf_storage_alive(osf_storage *p);
+void osf_storage_end(osf_storage *p);                      /* end its life now */
+int64_t osf_storage_save(osf_storage *p, const char *key, char *out, size_t cap);                        /* encrypted text, only after the last piece */
+osf_storage *osf_storage_load(const char *key, const char *text);                                        /* NULL also when its life is over */
+void osf_storage_free(osf_storage *p);
+
+/* The recipient's side. The program itself reads the file: piece i starts at OSF_STORAGE_HEAD + i * (OSF_PIECE + 16). */
+typedef struct osf_visitor osf_visitor;
+osf_visitor *osf_visitor_open(const uint8_t *head, size_t len, uint64_t file_size);                      /* NULL: not a packed file */
+int64_t osf_visitor_pieces(const osf_visitor *v);
+osf_meeting *osf_visitor_meeting(const osf_visitor *v, const char *key, const char *me, const char *owner,
+                                 uint64_t delta_ms, uint64_t active_ms, uint64_t max_rtt_ms, uint64_t idle_ms);
+int64_t osf_visitor_ask(const osf_visitor *v, osf_meeting *m, uint64_t i, uint8_t *out, size_t cap);     /* cap: OSF_FRAME_SIZE(8) */
+/* `sealed`: piece i as it is in the file; cap: sealed_len - 16. OSF_DEAD: the planet or the meeting is gone; a new
+   meeting shows which. OSF_FORGED: wrong key, or an altered or cut file. */
+int64_t osf_visitor_read(const osf_visitor *v, osf_meeting *m, uint64_t i, const uint8_t *reply, size_t reply_len,
+                         const uint8_t *sealed, size_t sealed_len, uint8_t *out, size_t cap);
+void osf_visitor_free(osf_visitor *v);
 const char *osf_version(void);
 
 #ifdef __cplusplus

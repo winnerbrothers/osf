@@ -74,7 +74,7 @@ seen = b"".join(viewer.read(ask, i, planet.answer(answer, viewer.ask(ask, i))) f
 print("열람 일치:", seen == data)
 ```
 
-열람하는 동안 소유자의 장치가 연결되어 있어야 합니다. 수신자가 수명 안에 열람하면서 저장한 사본은 회수할 수 없습니다.
+열람하는 동안 소유자의 장치가 연결되어 있어야 합니다. 수신자가 수명 안에 열람하면서 저장한 사본은 회수할 수 없습니다. PHP, JavaScript, Java, C#, Go, Rust, C에서도 같은 기능을 제공하며, 한 언어로 적재한 자료를 다른 언어에서 열람할 수 있습니다. 함수 이름은 [API 문서](API.md#storage-planet)에 있습니다.
 
 ## 4. 프로그래밍 없이 파일 암호화하기
 

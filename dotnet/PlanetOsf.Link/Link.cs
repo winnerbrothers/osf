@@ -200,10 +200,12 @@ public sealed class Link
     private bool _dead;
     private double _start;
 
+    internal static bool ValidId(string? id) => !string.IsNullOrEmpty(id) && !id.Contains('|') && !id.Contains('\n') && id.EnumerateRunes().Count() <= 128;
+
     private Link(Key key, string me, string peer, bool ini, long deltaMs, long activeMs, double? maxRttMs)
     {
         foreach (var id in new[] { me, peer })
-            if (string.IsNullOrEmpty(id) || id.Contains('|') || id.Contains('\n') || id.EnumerateRunes().Count() > 128)
+            if (!ValidId(id))
                 throw new ArgumentException("bad device id");
         if (me == peer) throw new ArgumentException("the two device ids must differ");
         _k = key ?? throw new InvalidKey("not an osfk_ key");

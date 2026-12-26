@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import BinaryIO, Iterator, Optional
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .box import _read, decrypt, encrypt
-from .core import KeyLike, OsfError, Rejected, _hmac, now_ms
+from .core import MAX_T, KeyLike, OsfError, Rejected, _hmac, now_ms
 from .meeting import Meeting
 
 ACT = "osf.storage"
@@ -34,11 +35,15 @@ class StoragePlanet:
 
     def __init__(self, size: int, life_ms: int, recipient: str, *, _born: Optional[int] = None,
                  _id: Optional[bytes] = None, _seed: Optional[bytes] = None):
-        if size < 0 or life_ms <= 0 or not recipient:
+        if not 0 <= size <= MAX_T or not 0 < life_ms <= MAX_T or size % 1 or life_ms % 1 or not recipient \
+                or "|" in recipient or "\n" in recipient or len(recipient) > 128:
             raise ValueError("bad size, life or recipient")
-        self.size, self.recipient = size, recipient
+        recipient.encode()
+        self.size, self.recipient = int(size), recipient
+        self.life_ms, self.id = int(life_ms), _id or os.urandom(16)
         self.born = now_ms() if _born is None else _born
-        self.life_ms, self.id = life_ms, _id or os.urandom(16)
+        # also on the monotonic clock, so that setting the clock back does not add to the life
+        self._end = time.monotonic() + (self.born + self.life_ms - now_ms()) / 1000
         self._seed: Optional[bytes] = _seed or os.urandom(32)
         self._packed = False
 
@@ -49,12 +54,15 @@ class StoragePlanet:
 
     @property
     def alive(self) -> bool:
-        if self._seed is not None and not self.born - 1000 <= now_ms() < self.born + self.life_ms:
+        if self._seed is not None and (not self.born - 1000 <= now_ms() < self.born + self.life_ms or time.monotonic() >= self._end):
             self._seed = None
         return self._seed is not None
 
     def end(self) -> None:
         self._seed = None
+
+    def __reduce_ex__(self, protocol):                   # copy and pickle: two copies could be loaded with different data under the same keys
+        raise OsfError("a planet cannot be copied; use save() after pack()")
 
     def _key(self, i: int) -> bytes:
         if not self.alive:

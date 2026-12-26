@@ -697,18 +697,18 @@ const pieceAad = (id, i, last) => concat(id, be64(i), Uint8Array.of(last ? 1 : 0
 const index = b => { const n = u64(b); if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Rejected('malformed'); return Number(n) }
 
 export class StoragePlanet {
-  #seed = random(32); #loaded = false
+  #seed = random(32); #loaded = false; #end                // #end: on the monotonic clock, so that setting the clock back does not add to the life
   id = random(16); born = Date.now()
   /** @param {number} size most bytes it can carry @param {number} lifeMs from now @param {string} recipient */
   constructor(size, lifeMs, recipient) {
-    if (!(size >= 0) || !(lifeMs > 0) || !recipient) throw new TypeError('bad size, life or recipient')
-    Object.assign(this, { size, lifeMs, recipient })
+    if (!Number.isSafeInteger(size) || size < 0 || !Number.isSafeInteger(lifeMs) || lifeMs <= 0 || typeof recipient !== 'string' || !/^[^|\n]{1,128}$/u.test(recipient)) throw new TypeError('bad size, life or recipient')
+    Object.assign(this, { size, lifeMs, recipient }); this.#end = performance.now() + lifeMs
   }
   /** Radius of a sphere with one unit of volume per byte. */
   get radius() { return Math.cbrt(3 * this.size / (4 * Math.PI)) }
   get alive() {
     const now = Date.now()
-    if (now < this.born - 1000 || now >= this.born + this.lifeMs) this.#seed = null
+    if (now < this.born - 1000 || now >= this.born + this.lifeMs || performance.now() >= this.#end) this.#seed = null
     return this.#seed !== null
   }
   end() { this.#seed = null }
@@ -726,6 +726,21 @@ export class StoragePlanet {
     for (let i = 0; i < n; i++)
       out.push(await seal(await this.#key(i), new Uint8Array(12), new Uint8Array(await blob.slice(i * PIECE, (i + 1) * PIECE).arrayBuffer()), pieceAad(this.id, i, i === n - 1)))
     return new Blob(out)
+  }
+  /** Encrypted text that load() accepts until the life ends. Delete every copy to end the planet early. */
+  async save(key) {
+    if (!this.alive) throw new Rejected('the planet is gone')
+    // two copies could be loaded with different data under the same keys
+    if (!this.#loaded) throw new OsfError('load the planet with pack() before saving it')
+    return encrypt(key, JSON.stringify([this.size, this.lifeMs, this.recipient, this.born, toHex(this.id), toHex(this.#seed), true]), 'storage-planet')
+  }
+  /** Read what save(), here or in another language, has written. */
+  static async load(key, text) {
+    const [size, lifeMs, recipient, born, id, seed] = JSON.parse(await decryptText(key, text, 'storage-planet'))
+    const p = new StoragePlanet(size, lifeMs, recipient)
+    Object.assign(p, { born, id: fromHex(id) }); p.#seed = fromHex(seed); p.#loaded = true; p.#end = performance.now() + born + lifeMs - Date.now()
+    if (!p.alive) throw new Rejected('the planet is gone')
+    return p
   }
   meeting(key, me, opt) { return Meeting.accept(key, me, this.recipient, [STORAGE], opt) }
   /** The recipient asked for a piece in meeting m: give its key. Ends the meeting when the planet is gone. */

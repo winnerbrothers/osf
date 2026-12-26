@@ -26,6 +26,7 @@ import java.util.Map;
  * peer connect|accept KEY ME PEER   one side of a link over stdin/stdout, one hex message per line, then 5 frames each way
  * meet request|accept KEY ME PEER   one side of a meeting for the act 열기 the same way, then one message each way and a final one
  * login KEY USER SITE               the server's side of a login by meeting, for a user with this key
+ * pack|own|visit KEY FILE           storage planet, see interop/store.py
  * call JSON                         one function call [name, arguments...], result as JSON
  * fuzz FILE                         accept (1) or refuse (0) for every case in the file
  * serve USER KEY                    login server: a JSON line [user, nonce] gives a challenge, an answer gives [session user]
@@ -39,6 +40,7 @@ public final class Interop {
             case "peer" -> peer(in, a[1], a[2], a[3], a[4]);
             case "meet" -> meet(in, a[1].equals("request"), a[2], a[3], a[4]);
             case "login" -> login(in, a[1], a[2], a[3]);
+            case "pack", "own", "visit" -> store(in, a[0], a[1], Path.of(a[2]));
             case "call" -> print(Osf.canonicalTx(call((List<?>) Json.parse(a[1]))));
             case "fuzz" -> fuzz((Map<?, ?>) Json.parse(Files.readString(Path.of(a[1]))));
             case "serve" -> serve(in, a[1], a[2]);
@@ -92,6 +94,36 @@ public final class Interop {
         }
         if (m.alive()) throw new IllegalStateException("alive after the final message");
         System.err.println("ok " + String.join(",", m.planets()));
+    }
+
+    private static void store(BufferedReader in, String role, String key, Path file) throws IOException {
+        Path saved = Path.of(file + ".planet");
+        byte[] data = new byte[0];
+        if (role.equals("pack")) {
+            data = Crypto.random(2_500_000);
+            StoragePlanet p = new StoragePlanet(data.length, 60_000, "ET");
+            try (var out = Files.newOutputStream(file)) {
+                p.pack(new java.io.ByteArrayInputStream(data), out);
+            }
+            Files.writeString(saved, p.save(key));
+        } else {
+            boolean own = role.equals("own");
+            StoragePlanet p = own ? StoragePlanet.load(key, Files.readString(saved)) : null;
+            Visitor v = own ? null : Visitor.open(file);
+            Meeting m = own ? p.meeting(key, "이순신") : v.meeting(key, "ET", "이순신");
+            if (!own) print(Crypto.hex(m.start()));
+            while (!m.ready()) {
+                byte[] out = m.step(Crypto.unhex(in.readLine().trim()));
+                if (out != null) print(Crypto.hex(out));
+            }
+            for (int i = 0; i < 3; i++) {
+                if (!own) print(Crypto.hex(v.ask(m, i)));
+                byte[] got = Crypto.unhex(in.readLine().trim());
+                if (own) print(Crypto.hex(p.answer(m, got)));
+                else data = Crypto.concat(data, v.read(m, i, got));
+            }
+        }
+        System.err.println(role.equals("own") ? "ok" : "ok " + Crypto.hex(Crypto.sha256(data)));
     }
 
     private static void login(BufferedReader in, String key, String user, String site) throws IOException {
