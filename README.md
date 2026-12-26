@@ -137,6 +137,8 @@ Details: [SECURITY.md](SECURITY.md)
 osf attack               # after pip install: runs 12 attacks against your copy
 python tools/independence.py   # other hash, other cipher, same protocol
 bash tools/check.sh      # from a checkout: Python, PHP, JavaScript, Rust and C with each other
+python tools/acts.py quick     # the measurements of the paper: acts, attacks, cost
+python tools/measure.py 1      # the measurements of the paper: tags, login, link, frames
 ```
 
 `tools/check.sh` compares every language with the same [known answers](kat/vectors.json), connects every pair of languages
