@@ -147,5 +147,16 @@ for (let at = 1; at <= 7; at++) {                          // end() while step()
   ok(Math.round(new osf.StoragePlanet(1e14, 1, 'ET').radius) === 28794, 'radius')
   const e = new osf.StoragePlanet(0, 1000, 'ET'), er = await visit(await e.pack(new Uint8Array(0)), 'ET', k, e); ok((await er(0)).length === 0, 'empty')
 }
+// ---- removing a user, ending a planet early ----
+{
+  const S = 'https://example.com', key = osf.newKey(), s = new osf.LoginServer(osf.newKey(), undefined, { site: S }); await s.enroll('안중근', key)
+  const login = async () => { const b = osf.Meeting.request(key, '안중근', S, 'login'), a = await s.meet('안중근'); await run(b, a); return s.session(a) }
+  const t = await login(), late = osf.Meeting.request(key, '안중근', S, 'login'), a = await s.meet('안중근'); await run(late, a)
+  ok(await s.whoami(t) === '안중근', 'logged in'); await s.remove('안중근')
+  ok(await s.whoami(t) === null && !await s.isEnrolled('안중근'), 'a removed user has no session')
+  ok(await refused(async () => { if (!await s.session(a)) throw new osf.Rejected('no') }), 'nor one from a login begun before')
+  ok(await refused(login), 'and cannot log in')
+  const p = new osf.StoragePlanet(3, 60_000, 'ET'); await p.pack(new Uint8Array(3)); ok(p.alive, 'alive'); p.end(); ok(!p.alive, 'ended early')
+}
 console.log(`${n} checks, ${fail} failed`)
 process.exit(fail ? 1 : 0)

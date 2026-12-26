@@ -17,6 +17,8 @@ Formats are unchanged. Two checks are stricter: the names that `enroll` accepts,
   server loop that handles only errors of this library would have stopped.
 - `LoginServer.login` raised `UnicodeEncodeError` for an answer whose `id` contained a lone surrogate (Python, also in 0.3.2). It
   returns `None` now.
+- `osf sign`, `encrypt` and the other commands ended with a traceback when the key file was not a text file (also in 0.3.2). They print an
+  error now. The command line and every function of the C API have tests; the C tests run with the address sanitizer.
 - Handshake messages with upper-case hexadecimal digits are refused (Python, PHP), as the specification always said and the other
   languages already did.
 

@@ -18,8 +18,11 @@ import osf
 
 
 def _key(path: str) -> str:
-    with open(path, encoding="utf-8") as f:
-        text = f.read().strip()
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read().strip()
+    except UnicodeDecodeError:
+        raise osf.InvalidKey(f"{path} is not a key file") from None
     return osf.unlock_key(text, getpass.getpass("Password: ")) if text.startswith("osfl.") else text
 
 

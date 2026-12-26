@@ -177,6 +177,12 @@ if (extension_loaded('sodium')) {
     foreach (['', str_repeat('가', 22), "\xff"] as $act) { try { Meeting::request($k, 'b', 'a', $act); ok(false, 'bad act name'); } catch (InvalidArgumentException) { ok(true, ''); } }
     try { Meeting::request($k, 'b', 'a', 'x')->say('early'); ok(false, 'early'); } catch (OSF\OsfException) { ok(true, ''); }
 }
+{   // a removed user has no session, not even from a login begun before, and cannot log in
+    $S = 'https://bank.example'; $s = new LoginServer(osf_new_key(), new FileStore("$dir/gone"), site: $S); $key = osf_new_key(); $s->enroll('안중근', $key);
+    $go = function () use ($s, $key, $S) { $b = Meeting::request($key, '안중근', $S, 'login'); $a = $s->meet('안중근'); for ($m = $b->start(); ($m = $a->step($m)) !== null;) $m = $b->step($m); return $a; };
+    $t = $s->session($go()); $late = $go(); ok($s->whoami($t) === '안중근', 'logged in');
+    $s->remove('안중근'); ok($s->whoami($t) === null && !$s->isEnrolled('안중근'), 'removed'); ok($s->session($late) === null, 'login begun before the removal'); ok(refused($go), 'login of a removed user');
+}
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $f) $f->isDir() ? rmdir((string) $f) : unlink((string) $f);
 rmdir($dir);
 echo implode(', ', array_keys($stores)) . ": $n checks, $fail failed\n";

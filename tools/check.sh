@@ -2,7 +2,8 @@
 # Run every test of every language. Needs python3 with cryptography + pytest, php, node, cargo, cc.
 set -u; cd "$(dirname "$0")/.."; R=$PWD; export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$R/rust/target} PYTHONDONTWRITEBYTECODE=1
 L=$(mktemp -d); fail=0
-( cd rust && cargo test -q -j3 && cargo build -q --release -j3 --example fuzz --lib && cc -Wall -Wextra -Werror -O2 "$R/interop/peer.c" -o "$CARGO_TARGET_DIR/peer-c" "$CARGO_TARGET_DIR/release/libosf_core.a" -lpthread -ldl -lm ) >"$L/rust" 2>&1 & p1=$!
+( cd rust && cargo test -q -j3 && cargo build -q --release -j3 --example fuzz --lib && cc -Wall -Wextra -Werror -O2 "$R/interop/peer.c" -o "$CARGO_TARGET_DIR/peer-c" "$CARGO_TARGET_DIR/release/libosf_core.a" -lpthread -ldl -lm \
+  && cc -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=undefined "$R/interop/capi.c" -o "$CARGO_TARGET_DIR/capi" "$CARGO_TARGET_DIR/release/libosf_core.a" -lpthread -ldl -lm && "$CARGO_TARGET_DIR/capi" ) >"$L/rust" 2>&1 & p1=$!
 ( python3 kat/generate_vectors.py --check && cd python && python3 -m pytest -p no:cacheprovider -q tests ) >"$L/python" 2>&1 & p2=$!
 php php/tests.php >"$L/php" 2>&1 & p3=$!
 node js/test.mjs >"$L/js" 2>&1 & p4=$!
