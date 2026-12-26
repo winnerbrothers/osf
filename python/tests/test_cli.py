@@ -15,7 +15,7 @@ except ImportError:
     import _bootstrap  # noqa: F401
 
 import osf
-from osf import Meeting, OsfError, Rejected, coin, defense, __main__ as cli
+from osf import Meeting, OsfError, Rejected, coin, defense, link, __main__ as cli
 from osf.link import CLASSIC, Link
 from osf.meeting import meet
 from osf.pairing import Pairing
