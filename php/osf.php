@@ -247,12 +247,13 @@ function file_transform(#[\SensitiveParameter] Key|string $key, string $src, str
             if ($next === '') break;
             $cur = $next;
         }
-        $ok = true;
+        $ok = fflush($out) && fsync($out);               // on the disk: the caller may delete the source next
     } finally {
         fclose($in);
-        $ok = fclose($out) && $ok;
-        if (!$ok || !rename($tmp, $dst)) @unlink($tmp);
+        $ok = fclose($out) && $ok && @rename($tmp, $dst);
+        if (!$ok) @unlink($tmp);
     }
+    if (!$ok) throw new OsfException("cannot write {$dst}");
 }
 
 /** @param resource $f */

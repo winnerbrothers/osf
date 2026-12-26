@@ -215,7 +215,7 @@ public static class Osf
         try
         {
             using (var i = File.OpenRead(source))
-            using (var o = new FileStream(tmp, options)) run(i, o);
+            using (var o = new FileStream(tmp, options)) { run(i, o); o.Flush(true); }            // on the disk: the caller may delete the source next
             File.Move(tmp, target, true);
         }
         finally { File.Delete(tmp); }

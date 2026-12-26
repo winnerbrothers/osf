@@ -16,6 +16,7 @@ import static org.winnerbrothers.osf.Crypto.random;
 import static org.winnerbrothers.osf.Crypto.unb64u;
 import static org.winnerbrothers.osf.Crypto.utf8;
 
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -126,8 +127,9 @@ public final class Osf {
     private static void file(Step step, Path source, Path target) throws IOException {
         Path tmp = Files.createTempFile(target.toAbsolutePath().getParent(), ".osf-", null);
         try {
-            try (InputStream in = Files.newInputStream(source); OutputStream out = Files.newOutputStream(tmp)) {
+            try (InputStream in = Files.newInputStream(source); FileOutputStream out = new FileOutputStream(tmp.toFile())) {
                 step.run(in, out);
+                out.getFD().sync();                              // the caller may delete the source next
             }
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
         } finally {

@@ -7,7 +7,7 @@
  *
  * Functions return the number of bytes written (without the final NUL), or a negative error code.
  * One thread at a time per osf_file, osf_link, osf_meeting, osf_storage and osf_visitor: with two, two messages or pieces could be encrypted with
- * the same key, which reveals them.
+ * the same key, which reveals them. For the same reason only one of the two processes may use an existing handle after fork().
  * Strings are NUL-terminated UTF-8. `aad` and `purpose` must be the same on both sides; use "" for no aad.
  */
 #ifndef OSF_H
@@ -42,7 +42,7 @@ int64_t osf_decrypt(const char *key, const char *box, const char *aad, uint8_t *
 
 /*
  * Files of any size. The program reads and writes: the file is the head and then every chunk. `last` is 1 for the chunk that ends the
- * file; read ahead to know it. When decrypting, only the success of the last chunk proves that the file is complete: write to a
+ * file; read ahead to know it. A read error is not the end of the file: check ferror() before passing last = 1. When decrypting, only the success of the last chunk proves that the file is complete: write to a
  * temporary file and rename it. NULL: bad arguments or not an OSF file.
  */
 typedef struct osf_file osf_file;

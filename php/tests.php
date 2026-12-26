@@ -54,6 +54,11 @@ foreach ([0, 1, 65535, 65536, 65537, 200000] as $len) {
 }
 array_map('unlink', glob("$dir/{,.}[!.]*", GLOB_BRACE)); 
 
+mkdir("$dir/folder"); file_put_contents("$dir/a", 'x');
+$e = null; try { osf_encrypt_file($k, "$dir/a", "$dir/folder"); } catch (OSF\OsfException $e) {}
+ok($e !== null && !glob("$dir/.osf-*"), 'a target that cannot be written');
+unlink("$dir/a");
+rmdir("$dir/folder");
 $stores = ['files' => new FileStore("$dir/store")];
 if (extension_loaded('pdo_sqlite')) $stores['sqlite'] = new PdoStore(new PDO('sqlite::memory:'));
 foreach (['mysql', 'pgsql'] as $db) if ($dsn = getenv('OSF_DB_' . strtoupper($db))) {      // "dsn|user|password"

@@ -95,7 +95,10 @@ func transform(source, target string, do func(io.Writer, io.Reader) error) (err 
 		return err
 	}
 	defer os.Remove(out.Name()) // fails after the rename, as it should
-	err = do(out, in)
+	if err = do(out, in); err == nil {
+		err = out.Sync() // the caller may delete the source next
+	}
+	in.Close() // Windows does not replace an open file, and source may be target
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}

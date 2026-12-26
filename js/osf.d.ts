@@ -30,8 +30,8 @@ export function encrypt(key: string | Key, data: Data, aad?: Data): Promise<stri
 export function decrypt(key: string | Key, box: string, aad?: Data): Promise<Uint8Array>
 export function decryptText(key: string | Key, box: string, aad?: Data): Promise<string>
 /** Files of any size. In Node.js: `await openAsBlob(path)` from node:fs. */
-export function encryptFile(key: string | Key, file: Blob): Promise<Blob>
-export function decryptFile(key: string | Key, file: Blob): Promise<Blob>
+export function encryptFile(key: string | Key, file: Blob | Uint8Array): Promise<Blob>
+export function decryptFile(key: string | Key, file: Blob | Uint8Array): Promise<Blob>
 export function lockKey(keyText: string, password: string): Promise<string>
 export function unlockKey(locked: string, password: string): Promise<string>
 

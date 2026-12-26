@@ -165,7 +165,7 @@ Files are written in one format, which every language reads:
 
 The target file appears only when the whole source is authentic; otherwise an older target is kept. On Linux and macOS only its owner can read
 it; change the mode if other users need it. In JavaScript a file is a `Blob` or `File`; in Node.js `await openAsBlob(path)`
-gives one. In Rust and C the program reads and writes the chunks itself and must not use the output before the last chunk succeeded.
+gives one. In Rust and C the program reads and writes the chunks itself, must not take a read error for the end of the file, and must not use the output before the last chunk succeeded.
 
 The time of encryption is visible in the result. The length of the data is visible too.
 

@@ -109,6 +109,8 @@ def _file(fn, key, src, dst):
     try:
         with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
             fn(key, inp, out)
+            out.flush()
+            os.fsync(out.fileno())                         # the caller may delete the source next
         os.replace(tmp, dst)
     except BaseException:
         os.unlink(tmp)

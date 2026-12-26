@@ -34,6 +34,7 @@ func TestFiles(t *testing.T) {
 		var out bytes.Buffer
 		check(t, DecryptStream(k, &out, iotest.HalfReader(bytes.NewReader(box))) == nil && bytes.Equal(out.Bytes(), data), "short reads %d", n)
 	}
+	check(t, EncryptFile(k, a, a) == nil && DecryptFile(k, a, a) == nil && len(must(os.ReadFile(a))) == 200_001, "in place")
 	files := must(os.ReadDir(dir))
 	check(t, len(files) == 2, "temporary files were left: %v", files)
 	check(t, EncryptFile(k, filepath.Join(dir, "none"), c) != nil, "missing source")

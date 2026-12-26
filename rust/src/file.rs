@@ -9,7 +9,8 @@ pub const FILE_CHUNK: usize = 1 << 16;
 pub const FILE_HEAD: usize = 32;
 const MAGIC: &[u8; 8] = b"OSFFILE\n";
 
-/// Encrypts or decrypts one file of any size, chunk by chunk.
+/// Encrypts or decrypts one file of any size, chunk by chunk. After a `fork` only one of the two processes may go on with it:
+/// different data under the same key and counter would be revealed.
 ///
 /// ```
 /// # #[cfg(feature = "std")] {
@@ -46,7 +47,7 @@ impl FileCipher {
     /// Write this before the first chunk.
     pub fn head(&self) -> &[u8; FILE_HEAD] { &self.head }
     /// The next chunk: [`FILE_CHUNK`] bytes, 16 more when decrypting, and `last` for the one that ends the file, which may be shorter.
-    /// Read ahead to know which one is the last; an empty chunk is allowed only for an empty file. When decrypting, only the
+    /// Read ahead to know which one is the last, and do not take a read error for the end; an empty chunk is allowed only for an empty file. When decrypting, only the
     /// success of the last chunk proves that the file is complete. After an error the rest is refused.
     pub fn chunk(&mut self, data: &[u8], last: bool) -> Result<Vec<u8>> {
         let full = FILE_CHUNK + if self.enc { 0 } else { 16 };

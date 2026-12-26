@@ -188,10 +188,16 @@ export const decryptText = async (key, box, aad = '') => new TextDecoder('utf-8'
 
 const CHUNK = 65536, FILEMAGIC = 'OSFFILE\n'
 const fileKey = async (k, head) => hmac(await k.stateKey(Number(u64(head, 8))), `${LABEL}|file|${toHex(head.subarray(16))}`)
+const asBlob = d => {
+  if (d instanceof Blob) return d
+  if (d instanceof Uint8Array) return new Blob([d])
+  throw new TypeError('a Blob, File or Uint8Array is needed')               // not a string: it could be meant as a path
+}
 const chunks = async (blob, at, size, out, fn) => {
   const n = Math.max(1, Math.ceil((blob.size - at) / size))
   for (let i = 0; i < n; i++) {
     const part = new Uint8Array(await blob.slice(at + i * size, at + (i + 1) * size).arrayBuffer())
+    if (part.length !== Math.max(0, Math.min(size, blob.size - at - i * size))) throw new OsfError('the file changed while it was read')
     out.push(await fn(concat(new Uint8Array(3), be64(i), Uint8Array.of(i === n - 1 ? 1 : 0)), part))
     if (out.length === 256) out.splice(0, 256, new Blob(out))              // lets the browser move the finished part out of memory
   }
@@ -199,11 +205,13 @@ const chunks = async (blob, at, size, out, fn) => {
 }
 /** Encrypt a Blob or File of any size. Every language decrypts the result with its decrypt-file function. */
 export async function encryptFile(key, file) {
+  file = asBlob(file)
   const k = await Key.parse(key), head = concat(te.encode(FILEMAGIC), be64(Date.now()), random(16)), ek = await fileKey(k, head)
   return chunks(file, 0, CHUNK, [head], (iv, part) => seal(ek, iv, part, head))
 }
 /** The Blob is returned only if the whole file is authentic. */
 export async function decryptFile(key, file) {
+  file = asBlob(file)
   const k = await Key.parse(key), head = new Uint8Array(await file.slice(0, 32).arrayBuffer())
   if (head.length !== 32 || !te.encode(FILEMAGIC).every((x, i) => x === head[i]) || u64(head, 8) > BigInt(Number.MAX_SAFE_INTEGER)) throw new Rejected('not an OSF file')
   const ek = await fileKey(k, head)
@@ -742,7 +750,7 @@ export class StoragePlanet {
   }
   /** Encrypt once. @param {Blob|Uint8Array} data @returns {Promise<Blob>} */
   async pack(data) {
-    const blob = data instanceof Blob ? data : new Blob([bytes(data)]), out = [te.encode(STORMAGIC), this.id]
+    const blob = asBlob(data), out = [te.encode(STORMAGIC), this.id]
     if (blob.size > this.size) throw new OsfError('the planet is too small for this data')
     if (this.#loaded) throw new OsfError('the planet is already loaded')
     this.#loaded = true

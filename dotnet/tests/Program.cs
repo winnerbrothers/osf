@@ -682,6 +682,9 @@ void Files(string key, string other)
         Ok(Refusal(() => Osf.DecryptStream(other, new MemoryStream(box), Stream.Null)) != null, "file with another key");
         if (n > 65536) Ok(Refusal(() => Osf.DecryptStream(key, new MemoryStream(box[..(32 + 65552)]), Stream.Null)) != null, "file cut between chunks");
     }
+    Osf.EncryptFile(key, a, a);
+    Osf.DecryptFile(key, a, a);
+    Ok(new FileInfo(a).Length == 200_001, "in place");
     Ok(Directory.GetFiles(dir).Length == 2, "no temporary file is left");
     Directory.Delete(dir, true);
 }

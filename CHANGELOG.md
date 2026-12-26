@@ -8,6 +8,8 @@ Formats are unchanged. Two checks are stricter: the names that `enroll` accepts,
   section 10.
 - `StoragePlanet`, `Visitor` (all eight languages) and `Space` (all but Rust and C): data with a limited life and a set capacity. A
   planet saved in one language can be loaded in another. Section 11.
+- File encryption writes the target to the disk before it returns (Python, PHP, Java). `osf_encrypt_file` and `osf_decrypt_file` in PHP ended
+  without an error when the target could not be replaced (also in 0.3.2).
 - File encryption in JavaScript, .NET, Go, Rust and C, in the format that Python, PHP and Java already had.
 - `LoginServer.meet`, `holds`, `session` (Python, PHP, JavaScript, Java, .NET, Go): login and other acts of a user as meetings. The example sites use
   them.

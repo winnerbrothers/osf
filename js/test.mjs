@@ -44,6 +44,14 @@ for (const n of [0, 1, 65535, 65536, 65537, 196608, 17 * 2 ** 20 + 1]) {
   ok(await refused(() => osf.decryptFile(osf.newKey(), file)), 'file with another key')
 }
 
+{
+  const data = new Uint8Array([1, 2, 3]), back = await osf.decryptFile(k, new Uint8Array(await (await osf.encryptFile(k, data)).arrayBuffer()))
+  ok(back.size === 3, 'bytes instead of a Blob')
+  for (const bad of [undefined, null, 5, {}, { size: 3 }, 'a.pdf']) { let e = null; try { await osf.encryptFile(k, bad) } catch (x) { e = x } ok(e instanceof TypeError, 'not a file: ' + bad) }
+  const short = new Blob([data]); Object.defineProperty(short, 'size', { value: 9 })
+  ok(await osf.encryptFile(k, short).then(() => false, e => e instanceof osf.OsfError), 'the file became shorter')
+}
+
 // a site that forwards every message between the user and the real server
 const bank = new osf.LoginServer(osf.newKey(), undefined, { site: 'https://bank.example' }), bk = await bank.enroll('이순신')
 const via = async (site, opt = { site }) => { const c = new osf.LoginClient('이순신', bk, opt), m = c.start(); return bank.login(await c.answer(await bank.challenge(m.user, m.nonce))) }
