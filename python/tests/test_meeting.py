@@ -128,6 +128,18 @@ class TestMeeting(unittest.TestCase):
                 a.hear(os.urandom(60))
         self.assertEqual(a.hear(b.say("still here")), b"still here")
 
+    def test_deep_or_long_messages(self):
+        for n in (100, 4000, 16_000, 20_000, 200_000, 3_000_000):
+            for x in (b"[" * n, b'{"m":' * n):
+                with self.assertRaises(Rejected):
+                    Meeting.accept(self.k, "a", "b", {"x"}).step(x)
+                b = Meeting.request(self.k, "b", "a", "x"); b.start()
+                with self.assertRaises(Rejected):
+                    b.step(x)
+                self.assertFalse(b.alive)
+                with self.assertRaises(Rejected):
+                    osf.Pairing("b").reply(x)
+
     def test_misuse(self):
         with self.assertRaises(ValueError):
             Meeting.request(self.k, "b", "a", "")
@@ -170,6 +182,21 @@ class TestLoginByMeeting(unittest.TestCase):
                 self.s.meet(user)
         with self.assertRaises(OsfError):
             osf.LoginServer(osf.new_key()).meet("x")
+
+    def test_names(self):
+        for user in ("", "a|b", "a\nb", "x" * 129, "\ud800", self.SITE):      # whoever can be enrolled can also log in
+            with self.assertRaises(ValueError):
+                self.s.enroll(user)
+        k = self.s.enroll("가" * 128)
+        self.assertEqual(self.s.whoami(self.go(key=k, user="가" * 128)), "가" * 128)
+
+    def test_expired_sessions_are_removed(self):
+        with mock.patch.object(self.s, "session_ttl_ms", -1):
+            for _ in range(3):
+                self.go()
+        t = self.go()
+        self.assertEqual(self.s.whoami(t), "이순신")
+        self.assertEqual(self.s.store._db.execute("select count(*) from osf where kind='sess'").fetchone()[0], 1)
 
     def test_key_replaced_during_login(self):
         put = self.s.store.put
@@ -222,6 +249,25 @@ class TestStorage(unittest.TestCase):
         for kw in ({"who": "other"}, {"key": osf.new_key()}):
             with self.assertRaises(Rejected):
                 self.visit(**kw)
+
+        # The file, and so the id, may be public: another partner of the owner must not get the keys.
+        for who in ("김좌진", "ET"):
+            b, a = meet(self.k, who, "이순신", storage.ACT, self.p.id)
+            v = osf.Visitor(io.BytesIO(self.out.getvalue()))
+            if who == "ET":
+                self.assertEqual(self.read(v, b, a, 0), self.data[:storage.PIECE])
+            else:
+                with self.assertRaisesRegex(Rejected, "malformed"):
+                    self.p.answer(a, v.ask(b, 0))
+                self.assertFalse(a.alive)
+
+    def test_one_plaintext_per_key(self):
+        p = osf.StoragePlanet(10, 1000, "ET")
+        with self.assertRaisesRegex(OsfError, "before saving"):
+            p.save(self.k)
+        q = osf.StoragePlanet.load(self.k, self.p.save(self.k))
+        with self.assertRaisesRegex(OsfError, "already"):
+            q.pack(io.BytesIO(b"x"), io.BytesIO())
 
     def test_altered_truncated_or_other_file(self):
         x = bytearray(self.out.getvalue()); x[100] ^= 1

@@ -124,6 +124,8 @@ export class Meeting {
   static accept(key: string | Key, me: string, peer: string, allowed: Iterable<string>, opt?: MeetingOptions): Meeting
   readonly act: string | null
   readonly data: Uint8Array
+  /** Who the other side is; proved when `ready`. */
+  readonly peer: string
   readonly ready: boolean
   readonly alive: boolean
   readonly planets: [string, string] | null

@@ -10,6 +10,10 @@ Existing formats and functions are unchanged.
 - `LoginServer.meet`, `holds`, `session` (Python, PHP, JavaScript): login and other acts of a user as meetings. The example sites use
   them.
 - `Channel.close` now also forgets both planets, and a `Link` does not keep them after the handshake.
+- `enroll` (Python, PHP, JavaScript) refuses names that a login by meeting cannot use: `|`, line breaks, more than 128 characters.
+  Users who already have such a name can still log in with `challenge` and `login`.
+- Handshake and pairing messages with deeply nested JSON raised `RecursionError` instead of `Rejected` (Python, also in 0.3.2). A
+  server loop that handles only errors of this library would have stopped.
 
 ## 0.3.2
 

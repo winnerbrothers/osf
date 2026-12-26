@@ -59,7 +59,7 @@ class Pairing:
         self._need("b", 0)
         try:
             self._commit = json.loads(m1)["commit"]
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             raise Rejected("malformed") from None
         self._rb = json.dumps([os.urandom(32).hex(), self._x.public_key().public_bytes_raw().hex()])
         self._st = 1
@@ -70,7 +70,7 @@ class Pairing:
         try:
             self._rb = m2.decode()
             self._ss = self._x.exchange(X25519PublicKey.from_public_bytes(bytes.fromhex(json.loads(self._rb)[1])))
-        except (ValueError, IndexError, TypeError, KeyError):
+        except (ValueError, IndexError, TypeError, KeyError, RecursionError):
             raise Rejected("malformed") from None
         self._st = 2
         return self._ra.encode()
@@ -90,7 +90,7 @@ class Pairing:
             if suite == HYBRID:
                 k, ct = MLKEM768PublicKey.from_public_bytes(pk[32:]).encapsulate()
                 self._ss += k
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             raise Rejected("malformed") from None
         self._done(ct.hex())
         return f"{ct.hex()}.{self._check}".encode()

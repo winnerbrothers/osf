@@ -254,6 +254,8 @@ export class MemoryStore {
   async purge() { const now = Date.now(); for (const [k, e] of this.#m) if (e.exp <= now) this.#m.delete(k) }
 }
 
+/** A name both kinds of login accept. */
+const isName = (s, site) => typeof s === 'string' && /^[^|\n]{1,128}$/u.test(s) && s !== site
 const isNonce = s => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
 
 export class LoginServer {
@@ -266,7 +268,7 @@ export class LoginServer {
   }
   /** Create a user. Returns the key text; deliver it once over HTTPS. */
   async enroll(user, keyText = newKey()) {
-    if (typeof user !== 'string' || !user || user.length > 256) throw new TypeError('user must be 1 to 256 characters')
+    if (!isName(user, this.#site)) throw new TypeError("a user name has 1 to 128 characters without '|' and line breaks")
     await Key.parse(keyText)
     if (!await this.#store.add('user', await shaHex(user), await encrypt(await this.#m, keyText, 'user|' + user))) throw new AlreadyEnrolled(user)
     return keyText
@@ -295,7 +297,7 @@ export class LoginServer {
    */
   async meet(user, acts = ['login'], opt = {}) {
     if (!this.#site) throw new OsfError('the option site is needed: it is the name of this server in a meeting')
-    if (typeof user !== 'string' || !/^[^|\n]{1,128}$/u.test(user) || user === this.#site) throw new Rejected('malformed')
+    if (!isName(user, this.#site)) throw new Rejected('malformed')
     const rec = await this.#store.get('user', await shaHex(user))
     const key = await this.#open(user, rec) ?? await Key.fromSeed(0, await (await this.#m).mac('dummy|' + user))
     const m = Meeting.accept(key, this.#site, user, acts, { deltaMs: this.#delta, ...opt })
@@ -307,6 +309,7 @@ export class LoginServer {
   /** Session token for the user of a meeting with the act "login", or null. @returns {Promise<string|null>} */
   async session(m) {
     if (m.act !== 'login' || !await this.holds(m)) return null
+    await this.#store.purge()
     const token = toHex(random(32)), u = await shaHex(m.note[0])      // only its hash is stored
     await this.#store.put('sess', await shaHex(token), m.note[0], this.#ttl, u)
     if (!await this.holds(m)) { await this.logout(token); return null }     // key replaced or user removed meanwhile
@@ -611,7 +614,7 @@ export class Meeting {
   ready = false; planets = null
   /** For the program that uses it. */
   note = null
-  constructor(link, act, data, allowed, idleMs) { this.#link = link; this.act = act; this.data = data; this.#allowed = allowed; this.#idle = idleMs }
+  constructor(link, act, data, allowed, idleMs) { this.#link = link; this.peer = link.peer; this.act = act; this.data = data; this.#allowed = allowed; this.#idle = idleMs }
 
   static request(key, me, peer, act, data = '', { idleMs = 60_000, ...opt } = {}) {
     const n = te.encode(act).length
@@ -634,17 +637,20 @@ export class Meeting {
       if (!this.#ch) {
         let out
         try { out = await link.step(msg) } catch (e) { if (e instanceof Rejected) this.end(); throw e }
+        if (!this.#link) { link.channel?.close(); throw new Rejected('the planets are gone') }        // end() was called meanwhile
         if (link.channel) {
           this.#ch = link.channel; this.#heard = performance.now(); this.planets = link.planets
           if (!this.#allowed) {
             const a = te.encode(this.act)
             out = await this.#ch.seal(concat(Uint8Array.of(a.length), a, this.data), ACT)
+            this.#there()
             this.ready = true
           }
         }
         return out
       }
       const { type, data: d } = await this.#ch.openTyped(msg)
+      this.#there()
       let act = null
       if (type === ACT && d[0] >= 1 && d[0] <= 64 && d.length > d[0]) try { act = td.decode(d.subarray(1, 1 + d[0])) } catch { /* refused below */ }
       if (act === null || !this.#allowed.has(act)) { this.end(); throw new Rejected(act === null ? 'malformed' : 'act not allowed') }
@@ -725,7 +731,7 @@ export class StoragePlanet {
   /** The recipient asked for a piece in meeting m: give its key. Ends the meeting when the planet is gone. */
   async answer(m, msg) {
     const q = await m.hear(msg)
-    if (m.act !== STORAGE || toHex(m.data) !== toHex(this.id) || q.length !== 8) { m.end(); throw new Rejected('malformed') }
+    if (m.act !== STORAGE || m.peer !== this.recipient || toHex(m.data) !== toHex(this.id) || q.length !== 8) { m.end(); throw new Rejected('malformed') }
     return this.alive ? m.say(await this.#key(index(q))) : m.finish()
   }
 }

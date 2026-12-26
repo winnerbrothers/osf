@@ -81,7 +81,7 @@ class StoragePlanet:
     def answer(self, m: Meeting, msg: bytes) -> bytes:
         """The recipient asked for a piece in meeting `m`: give its key. Ends the meeting when the planet is gone."""
         q = m.hear(msg)
-        if m.act != ACT or m.data != self.id or len(q) != 8:
+        if m.act != ACT or m.peer != self.recipient or m.data != self.id or len(q) != 8:
             m.end()
             raise Rejected("malformed")
         return m.say(self._key(int.from_bytes(q, "big"))) if self.alive else m.finish()
@@ -93,14 +93,16 @@ class StoragePlanet:
         """Encrypted text that `load` accepts until the life ends. Delete every copy to end the planet early."""
         if not self.alive:
             raise Rejected("the planet is gone")
+        if not self._packed:                             # two copies could be loaded with different data under the same keys
+            raise OsfError("load the planet with pack() before saving it")
         return encrypt(key, json.dumps([self.size, self.life_ms, self.recipient, self.born, self.id.hex(),
-                                        self._seed.hex(), self._packed]), "storage-planet")  # type: ignore[union-attr]
+                                        self._seed.hex(), True]), "storage-planet")  # type: ignore[union-attr]
 
     @classmethod
     def load(cls, key: KeyLike, text: str) -> "StoragePlanet":
-        size, life, to, born, i, s, packed = json.loads(decrypt(key, text, "storage-planet"))
+        size, life, to, born, i, s, _ = json.loads(decrypt(key, text, "storage-planet"))
         p = cls(size, life, to, _born=born, _id=bytes.fromhex(i), _seed=bytes.fromhex(s))
-        p._packed = packed
+        p._packed = True
         if not p.alive:
             raise Rejected("the planet is gone")
         return p

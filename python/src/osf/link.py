@@ -45,6 +45,7 @@ WINDOW = 1024
 MAX_FRAMES = 1 << 32
 _HEX16 = re.compile(r"[0-9a-f]{16}\Z")
 HANDSHAKE_S = 30.0                                       # a handshake must finish within this time
+MAX_MESSAGE = 16_384                                     # bytes; handshake messages are at most about 6,000
 
 
 class PlanetToken(NamedTuple):
@@ -235,11 +236,13 @@ class Link:
             self._dead = True
             raise Rejected("handshake took too long")
         try:
+            if len(msg) > MAX_MESSAGE:
+                raise Rejected("message too long")
             return self._step(msg)
         except Rejected:
             self._dead = True
             raise
-        except (ValueError, KeyError, TypeError, AttributeError, InvalidTag):
+        except (ValueError, KeyError, TypeError, AttributeError, InvalidTag, RecursionError):   # the last from deeply nested JSON
             self._dead = True
             raise Rejected("handshake failed") from None
 

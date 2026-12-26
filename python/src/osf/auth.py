@@ -50,6 +50,14 @@ def _uid(user: str) -> str:
     return hashlib.sha256(user.encode()).hexdigest()
 
 
+def _is_name(s, site: str) -> bool:
+    """A name both kinds of login accept."""
+    try:
+        return isinstance(s, str) and 1 <= len(s) <= 128 and not set("|\n") & set(s) and s != site and bool(s.encode())
+    except UnicodeEncodeError:                           # lone surrogates from JSON
+        return False
+
+
 def _is_nonce(s) -> bool:
     return isinstance(s, str) and len(s) == 64 and all(c in "0123456789abcdef" for c in s)
 
@@ -68,6 +76,8 @@ class LoginServer:
     # -- enrolment ---------------------------------------------------------
     def enroll(self, user: str, key: Optional[KeyLike] = None) -> str:
         """Create a user. Returns the key; deliver it once over a protected channel (e.g. HTTPS)."""
+        if not _is_name(user, self.site):
+            raise ValueError("a user name has 1 to 128 characters without '|' and line breaks")
         text = as_key(key).text() if key is not None else new_key()
         if not self.store.add("user", _uid(user), box.encrypt(self._m, text, aad="user|" + user)):
             raise AlreadyEnrolled(user)
@@ -101,13 +111,13 @@ class LoginServer:
         carrying out another act. Names nobody has are refused like a wrong key. Browsers need the suite X25519."""
         if not self.site:
             raise OsfError("LoginServer(site=...) is needed: it is this server's name in a meeting")
-        if not isinstance(user, str):
+        if not _is_name(user, self.site):
             raise Rejected("malformed")
         try:
             rec = self.store.get("user", _uid(user))
             key = self._user_key(user, rec) if rec else Key(0, self._m.mac(b"dummy|" + user.encode()))
             m = Meeting.accept(key, self.site, user, acts, suite=suite, **{"delta_ms": self.delta_ms, **opt})   # type: ignore[arg-type]
-        except (UnicodeEncodeError, ValueError):
+        except ValueError:
             raise Rejected("malformed") from None
         m.note = [user, rec]
         return m
@@ -120,6 +130,7 @@ class LoginServer:
         """Session token for the user of a meeting with the act "login", or None."""
         if m.act != "login" or not self.holds(m):
             return None
+        self.store.purge()
         token = self._open_session(m.note[0])
         if not self.holds(m):                            # key replaced or user removed meanwhile
             self.logout(token)

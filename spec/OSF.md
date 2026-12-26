@@ -104,6 +104,11 @@ JSON fields: 1 `{user, nonce: cn}`; 2 `{id, nonce: sn, time: ts, proof: sp}`; 3 
 For unknown users the server answers with a proof under a dummy key with `t0 = 0` and `seed = MAC(master, "dummy|" ‖ username)`.
 Stored user keys are `encrypt(master, text, aad = "user|" ‖ username)`.
 
+A login can also be a meeting (section 10) with the username and `site` as the two identifiers and the act `login`. User names
+therefore have 1 to 128 characters without `|` and line breaks and differ from `site`. **For every act, not only a login, the
+server checks in one step with carrying it out that the user is still registered with the key the meeting was held with.**
+Otherwise an act begun with an old key could be completed after the key was replaced.
+
 ## 9. Link — secure channel between two devices
 
 Parties: **A** (first terminal) and **B** (second terminal, which requests the connection), with identifiers
@@ -143,7 +148,8 @@ hex of the box; 1 and 2 are JSON objects `{"m", "tag"}` and `{"m", "box"}`.
 Link time is A's clock. B takes two samples (messages 1→2 and 3→4), keeps the one with the shorter round trip and assumes
 A's stamp was taken at its midpoint; the error is at most half that round trip plus about 2 ms of rounding. A reads its
 wall clock once (`ta`) and then counts on its monotonic clock, so a clock correction during the handshake changes nothing.
-Either side gives up 30 s after its first message. Clocks need not be synchronised beforehand.
+Handshake messages are at most about 6,000 bytes; an implementation may refuse longer ones (Python: over 16 KiB) without
+parsing them. Either side gives up 30 s after its first message. Clocks need not be synchronised beforehand.
 A single sample is not enough: message 1 may wait while the peer starts up. In message 3, `t2 = ta +` (time since message 2
 arrived), which never runs ahead of A. A accepts `ta ≤ t2 ≤ ta + elapsed + 50 ms`; B accepts
 `T2.t1 ≤ t2' ≤ link time + RTT + 50 ms`. An optional round-trip limit is checked against the shorter of each side's two samples.
@@ -202,10 +208,12 @@ A planet with a size and a life that carries data. The owner keeps the planet; t
     c_i    = AES-256-GCM(pk_i, iv = 0^96, piece i, aad = id ‖ u64be(i) ‖ last)
 
 Pieces are 1 MiB of plaintext; the last one is shorter or full, and empty data has one empty piece. `last` is one byte, 1 for the
-last piece. A planet is loaded once, so every `pk_i` encrypts one plaintext.
+last piece. A planet is loaded once, so every `pk_i` encrypts one plaintext. An implementation that can store a planet must
+not store one that has not been loaded: two copies could then be loaded with different data under the same keys.
 
 To read, the recipient opens a meeting with the owner for the act `osf.storage` with the 16-byte id as data. It asks for a piece
-with a data frame `u64be(i)` and receives a data frame `pk_i`. When the life has ended the owner forgets the seed and answers with
+with a data frame `u64be(i)` and receives a data frame `pk_i`. Before it answers, the owner checks that the meeting was held with
+the recipient this planet was made for: the id is in the file and may be public. When the life has ended the owner forgets the seed and answers with
 an empty final frame. From then on no copy of the file can be decrypted, except pieces whose keys were handed out before.
 
 The end is enforced by the owner's device and clock, not by the recipient's: the owner must be reachable while the data is read.

@@ -33,6 +33,7 @@ class Meeting:
     def __init__(self, link: Link, act: Optional[str], data: bytes, allowed, idle_ms: Optional[float]):
         self._link, self._allowed, self._idle = link, allowed, idle_ms
         self.act, self.data = act, data                  # what is asked for; on the accepting side known when `ready`
+        self.peer = link.peer                            # who the other side is; proved when `ready`
         self.note = None                                 # for the program that uses it
         self.ready, self.planets, self._ch, self._heard = False, None, None, 0.0  # type: ignore[assignment]
 

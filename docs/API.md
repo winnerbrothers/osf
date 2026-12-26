@@ -172,7 +172,14 @@ user.hear(met.finish())                               # both planets are gone
 assert srv.whoami(session) == "이순신"
 ```
 
-For other acts pass their names: `met = srv.meet(user, {"transfer"})`, and call `srv.holds(met)` right before you carry the act out.
+For other acts pass their names: `met = srv.meet(user, {"transfer"})`. **Call `srv.holds(met)` for every act, in the same lock or
+database transaction that carries it out.** It is false when the key was replaced or the user removed after the meeting began; without
+it, whoever has the old key can finish an act begun before the change. If your server can delete a user and give the name to somebody
+else, remember the user's own number when the meeting begins and compare that too.
+
+The last answer can be lost. Give an act that must not happen twice (a payment) a number in its data, record the result under this
+number together with the booking, and answer a repetition with the recorded result.
+
 Each message is one HTTP request, so the server keeps the meeting between them: a dictionary in a Python or Node.js process,
 `hold()` and `resume()` in PHP. In the browser:
 

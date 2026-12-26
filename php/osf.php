@@ -460,10 +460,14 @@ final class LoginServer
     /** Create a user. Returns the key; deliver it once over a protected channel (HTTPS). */
     public function enroll(string $user, #[\SensitiveParameter] Key|string|null $key = null): string
     {
+        if (!$this->isName($user)) throw new \InvalidArgumentException("a user name has 1 to 128 characters without '|' and line breaks");
         $text = Key::of($key ?? Key::new())->text();
         if (!$this->store->add('user', uid($user), encrypt($this->m, $text, 'user|' . $user))) throw new AlreadyEnrolled($user);
         return $text;
     }
+
+    /** A name both kinds of login accept. */
+    private function isName(mixed $s): bool { return is_string($s) && preg_match('/^[^|\n]{1,128}$/Du', $s) === 1 && $s !== $this->site; }
 
     public function isEnrolled(string $user): bool { return $this->store->get('user', uid($user)) !== null; }
 
@@ -499,7 +503,7 @@ final class LoginServer
     public function meet(mixed $user, array $acts = ['login'], ?int $idleMs = 60000, ?int $deltaMs = null, int $activeMs = 3600000): Meeting
     {
         if ($this->site === '') throw new OsfException('LoginServer needs $site: it is the name of this server in a meeting');
-        if (!is_string($user) || !preg_match('/^[^|\n]{1,128}$/Du', $user) || $user === $this->site) throw new Rejected('malformed');
+        if (!$this->isName($user)) throw new Rejected('malformed');
         $rec = $this->store->get('user', uid($user));
         $key = $rec === null ? Key::raw(0, $this->m->mac('dummy|' . $user)) : $this->userKey($user, $rec);
         $m = Meeting::accept($key, $this->site, $user, $acts, $idleMs, $deltaMs ?? $this->deltaMs, $activeMs);

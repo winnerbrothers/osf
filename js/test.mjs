@@ -66,12 +66,13 @@ ok(await srv.logoutEverywhere('이순신') === 1 && await srv.whoami(r1 ?? r2) =
   ok((await go(k1, { act: 'transfer', acts: ['transfer'] }))[0] === null, 'a transfer opens no session')
   const put = st.put.bind(st); st.put = async (kind, i, ...r) => { if (kind === 'sess') await s.replaceKey('이순신'); return put(kind, i, ...r) }
   ok((await go())[0] === null && await refused(() => go()), 'key replaced during a login by meeting')
+  for (const u of ['', 'a|b', 'a\nb', 'x'.repeat(129), site, null]) { let e; try { await s.enroll(u) } catch (x) { e = x } ok(e instanceof TypeError, 'a name that could not log in') }
   let need = false; try { await new osf.LoginServer(osf.newKey()).meet('x') } catch { need = true } ok(need, 'needs its site')
 }
 const tv = new osf.TxVerifier(), tx = await osf.signTx(uk, { to: '김좌진', amount: 5 })
 ok(await tv.accept(uk, { amount: 5, to: '김좌진' }, tx) && !await tv.accept(uk, { amount: 5, to: '김좌진' }, tx), 'tx once')
 
-const B = osf.Link.connect(k, 'b', 'a'), A = osf.Link.accept(k, 'a', 'b')
+const slow = { deltaMs: 60_000 }, B = osf.Link.connect(k, 'b', 'a', slow), A = osf.Link.accept(k, 'a', 'b', slow)      // also passes on a busy computer
 for (let m = await B.hello(), s = A; m; s = s === A ? B : A) m = await s.step(m)
 const fr = []; for (let i = 0; i < 500; i++) fr.push(await A.channel.seal('m' + i))
 let good = true; for (let i = 0; i < 500; i++) if (i % 4) good &&= new TextDecoder().decode(await B.channel.open(fr[i])) === 'm' + i
@@ -120,6 +121,12 @@ const meet = (key, me, peer, act, data = '', opt = {}) => run(osf.Meeting.reques
   b.end(); b.end(); ok(!b.alive, 'end twice')
   for (const f of [() => osf.Meeting.request(k, 'b', 'a', ''), () => osf.Meeting.request(k, 'b', 'a', '가'.repeat(22)), () => osf.Meeting.accept(k, 'a', 'b', 'open'), () => osf.Meeting.request(k, 'b', 'a', 'x').say('early')]) { let e; try { f() } catch (x) { e = x } ok(e instanceof TypeError || e instanceof osf.OsfError, 'misuse') }
 }
+for (let at = 1; at <= 7; at++) {                          // end() while step() is still working on message `at`
+  const b = osf.Meeting.request(k, 'b', 'a', 'x'), a = osf.Meeting.accept(k, 'a', 'b', ['x']); let m = await b.start(), s = a
+  for (let i = 1; i < at; i++) { m = await s.step(m); s = s === a ? b : a }
+  const p = s.step(m); s.end()
+  ok(await refused(() => p) && !s.alive && !s.ready && await refused(() => s.say('x')), 'ended during message ' + at)
+}
 // ---- storage planet ----
 {
   const PIECE = 1 << 20, data = new Uint8Array(2 * PIECE + 1234); for (let i = 0; i < data.length; i += 65536) crypto.getRandomValues(data.subarray(i, i + 65536))
@@ -131,6 +138,10 @@ const meet = (key, me, peer, act, data = '', opt = {}) => run(osf.Meeting.reques
   const bad = new Uint8Array(await file.arrayBuffer()); bad[100] ^= 1
   ok(await refused(async () => (await visit(new Blob([bad])))(0)) && await refused(async () => (await visit(file.slice(0, 24 + 2 * (PIECE + 16))))(1)), 'altered or truncated')
   ok(await refused(() => p.pack(data)) && await refused(() => new osf.StoragePlanet(3, 1000, 'ET').pack(new Uint8Array(4))) && await refused(() => osf.Visitor.open(new Blob(['x']))), 'loaded once, size, format')
+  for (const who of ['김좌진', 'ET']) {                   // the id may be public: another partner of the owner must not get the keys
+    const [b, a] = await meet(k, who, '이순신', 'osf.storage', p.id), v = await osf.Visitor.open(file), q = await v.ask(b, 0)
+    ok(who === 'ET' ? same(await v.read(b, 0, await p.answer(a, q)), data.subarray(0, PIECE)) : await refused(() => p.answer(a, q)) && !a.alive, 'asked by ' + who)
+  }
   const nowReal = Date.now; Date.now = () => nowReal() + 3600_000; ok(!p.alive && await refused(() => read(0)), 'gone after its life')
   Date.now = nowReal; ok(!p.alive && await refused(() => read(0)), 'turning the clock back does not help')
   ok(Math.round(new osf.StoragePlanet(1e14, 1, 'ET').radius) === 28794, 'radius')

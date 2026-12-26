@@ -99,6 +99,7 @@ foreach ($stores as $name => $st) {
     if (extension_loaded('sodium')) {       // login with two planets made for it; every message in another request
         $hook->before = null;
         $ms = new LoginServer(osf_new_key(), $hook, site: 'https://bank.example');
+        foreach (['', 'a|b', "a\nb", str_repeat('x', 129), "\xff", 'https://bank.example'] as $u) { try { $ms->enroll($u); ok(false, 'a name that could not log in'); } catch (InvalidArgumentException) { ok(true, ''); } }
         $mk = $ms->enroll('안중근');
         $meet = function (string $k, string $user = '안중근', string $at = 'https://bank.example', string $act = 'login', array $acts = ['login']) use ($ms) {
             $b = Meeting::request($k, $user, $at, $act); $a = $ms->meet($user, $acts); $m = $b->start();
