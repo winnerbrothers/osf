@@ -10,7 +10,7 @@ The packages are not on nuget.org yet. Get the source and refer to the projects 
 ```bash
 git clone https://github.com/winnerbrothers/osf
 dotnet add reference osf/dotnet/PlanetOsf/PlanetOsf.csproj
-dotnet add reference osf/dotnet/PlanetOsf.Link/PlanetOsf.Link.csproj    # only for device links
+dotnet add reference osf/dotnet/PlanetOsf.Link/PlanetOsf.Link.csproj    # only for device links and meetings
 ```
 
 `PlanetOsf` has no dependencies. `PlanetOsf.Link` needs X25519, which .NET 8 does not have, and takes it from
@@ -81,6 +81,31 @@ Console.WriteLine(ground.Channel!.OpenText(frame));         // battery 80%
 On real devices, send each message over your network and give what arrives to `Step`, until `Channel` is set. If `Step`
 throws, start again with a new `Link`. Lost or reordered frames do no harm; a repeated frame throws `Rejected`.
 A Python peer must choose `suite="X25519"`.
+
+## Meeting
+
+One key can serve for many acts: opening a door, a transfer, a conversation. For every act each side makes a planet of its own,
+and both planets are forgotten when the act ends.
+
+```csharp
+var phone = Meeting.Request(key, me: "phone", peer: "door", act: "open", data: "room 3");
+var door = Meeting.Accept(key, me: "door", peer: "phone", allowedActs: ["open"]);
+byte[]? next = phone.Start();
+for (var turn = door; next != null; turn = turn == door ? phone : door) next = turn.Step(next);
+Console.WriteLine(door.Act);                                // open
+Console.WriteLine(door.HearText(phone.Say("two people")));  // two people
+Console.WriteLine(phone.HearText(door.Finish("opened")));   // opened
+Console.WriteLine(phone.Alive || door.Alive);               // False
+```
+
+Between `Ready` and the end, both sides can use `Say` and `Hear` as often as they like. `Finish` sends the last message; `End`
+stops without telling the peer. A meeting also ends after `idleMs` without a valid message from the peer (60 seconds;
+`null` for no limit) and after `activeMs` (one hour); both are checked at the next call. A failed handshake or an act that is not
+allowed ends it at once. After the handshake, a forged, repeated or late message throws `Rejected` and does not end it. Once a
+meeting has ended, `Say`, `Hear` and `Finish` throw `Rejected` with the reason `the planets are gone`.
+
+If the last message is lost, one side does not learn the result. Put an identifier in the data of an act that must not be carried
+out twice. A Python peer must choose `suite="X25519"`.
 
 ## Run the tests
 

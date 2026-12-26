@@ -6,6 +6,90 @@ in a database column, JSON or a URL.
 
 Whatever is refused raises an exception (`osf.Rejected`, `OSF\Rejected`, `Rejected`); `verify` returns false.
 
+The sections **Meeting**, **Storage planet** and **Login with two planets** describe the `main` branch; they are not in the
+published package 0.3.2 yet. See [Installation](INSTALL.md).
+
+## Meeting
+
+Two planets for one act. Each side makes one; they meet, the act is carried out, both are destroyed.
+
+```python
+import osf
+key = osf.new_key()                                   # already registered on both sides
+door = osf.Meeting.accept(key, "door", "phone", allowed={"open", "talk"})
+phone = osf.Meeting.request(key, "phone", "door", "open", b"room 3")
+
+m, turn = phone.start(), door
+while m is not None:                                  # step() returns the next message for the other side
+    m = turn.step(m)
+    turn = phone if turn is door else door
+
+assert (door.act, door.data) == ("open", b"room 3")
+assert door.hear(phone.say("two people")) == b"two people"     # as often as needed, both ways
+assert phone.hear(door.finish("opened")) == b"opened"          # last message
+assert not door.alive and not phone.alive                      # both planets are gone
+```
+
+| | |
+|---|---|
+| `Meeting.request(key, me, peer, act, data)` | the side that asks; an act has a name of 1 to 64 bytes |
+| `Meeting.accept(key, me, peer, allowed)` | the side that is asked; any other act ends the meeting |
+| `start()`, `step(message)` | the seven messages; they must arrive in order |
+| `ready`, `act`, `data` | the planets have met; what is asked for |
+| `say(data)`, `hear(message)` | work; lost or reordered messages do no harm |
+| `finish(data)` | last message; this side's planets are gone at once, the other's when it arrives |
+| `end()` | destroy the planets without telling the other side |
+| `alive`, `planets` | whether they still exist; the addresses of the two planets |
+
+| Option | Default | Meaning |
+|---|---|---|
+| `idle_ms` | 60000 | End after this time without an authentic message from the other side; `None` for no limit |
+| `active_ms` | 3600000 | Longest life of the two planets |
+| `delta_ms` | 2000 | Oldest message accepted |
+| `max_rtt_ms` | none | Refuse a longer round trip, which limits how far away a relay can be |
+| `suite` | as for `Link` | `suite="X25519"` to meet a program in another language than Go |
+
+Once the planets have met, a forged, altered, repeated or late message raises `Rejected` and does not end the meeting. After the
+end every call raises `Rejected("the planets are gone")`. If the last message is lost, one side does not learn the result: put an
+identifier in the data of an act that must not be carried out twice.
+
+PHP `OSF\Meeting` with the same methods (`ready()`, `act()`, `data()`, `alive()`, `planets()` are methods). JavaScript `Meeting`:
+the methods return promises, options `idleMs`, `activeMs`, `deltaMs`, `maxRttMs`. Java, .NET and Go: see their own pages.
+
+A PHP web server forgets everything between two requests. `$state = $m->freeze($master)` returns the encrypted meeting and
+`OSF\Meeting::thaw($master, $state)` continues it on the same server; `LoginServer::hold()` and `resume()` do this with your store.
+
+## Storage planet
+
+Data with a limited life. The size of the planet is its capacity: `radius = (3 · size / 4π)^(1/3)`. The encrypted file may be copied
+anywhere; the planet, which holds the secret, stays with its owner and gives out keys only while it lives.
+
+```python
+import io
+video = b"frame" * 500_000
+space = osf.Space(100 * 10**12)                       # 100 TB in all
+planet = space.create(len(video), 8 * 3600_000, "ET") # capacity, life of 8 hours, recipient
+packed = io.BytesIO()
+planet.pack(io.BytesIO(video), packed)                # send this file by any means
+
+visitor = osf.Visitor(packed)                         # on ET's device
+ask, answer = visitor.meeting(key, "ET", "이순신"), planet.meeting(key, "이순신")
+m, turn = ask.start(), answer
+while m is not None:
+    m = turn.step(m)
+    turn = ask if turn is answer else answer
+seen = b"".join(visitor.read(ask, i, planet.answer(answer, visitor.ask(ask, i))) for i in range(visitor.pieces))
+assert seen == video
+
+planet.end()                                          # or 8 hours later: no copy of the file can be decrypted any more
+assert not planet.alive
+```
+
+JavaScript: `new StoragePlanet(size, lifeMs, recipient)`, `await planet.pack(blob)`, `await Visitor.open(blob)`.
+
+- The owner's device must be reachable while the data is read, and its clock decides when the life is over.
+- What has been read before the end can be kept by the recipient. No software can call back what somebody has seen.
+
 ## Keys
 
 A key is text beginning with `osfk_`. Whoever has it has full access.
@@ -66,9 +150,47 @@ JavaScript `osf.sign(key, data, purpose)`, `osf.verify(key, data, token, { purpo
 
 `verify` alone does not stop the same token from being used twice. Use login, `Link` or `TxVerifier` where that matters.
 
-## Login
+## Login with two planets
 
-Four short messages: the client asks, the server answers with its proof, the client checks it and answers with its own
+Every login has its own two planets. The user's program is the requesting side of a `Meeting`, `LoginServer` the accepting one.
+
+```python
+SITE = "https://example.com"                          # the address users type; it is the server's name in the meeting
+srv = osf.LoginServer(osf.new_key(), site=SITE)       # the master key encrypts stored user keys
+user_key = srv.enroll("이순신")                        # hand it over once, through https
+
+user = osf.Meeting.request(user_key, "이순신", SITE, "login", suite="X25519")      # on the user's device
+m = user.start()
+met = srv.meet("이순신")                               # server: names nobody has are refused like a wrong key
+while not met.ready:
+    m = met.step(m)
+    if m is not None:
+        m = user.step(m)
+
+session = srv.session(met)                            # None if the key was replaced meanwhile
+user.hear(met.finish())                               # both planets are gone
+assert srv.whoami(session) == "이순신"
+```
+
+For other acts pass their names: `met = srv.meet(user, {"transfer"})`, and call `srv.holds(met)` right before you carry the act out.
+Each message is one HTTP request, so the server keeps the meeting between them: a dictionary in a Python or Node.js process,
+`hold()` and `resume()` in PHP. In the browser:
+
+    const m = osf.Meeting.request(await osf.Key.load(user), user, location.origin, 'login', '', { deltaMs: 5000 })
+    let out = await m.start(), id
+    while (true) {
+      const r = await post('/meet', { user, id, m: osf.toHex(out) }); id = r.id      // your function
+      if (m.ready) { await m.hear(osf.fromHex(r.m)); break }
+      out = await m.step(osf.fromHex(r.m))                     // refuses a server without this user's key
+    }
+
+Complete sites: `examples/python/web_login.py`, `examples/php/web_login.php`. The browser needs X25519 in WebCrypto
+(Chrome 133, Safari 17, Firefox 130 or later).
+
+## Login with the registered planet
+
+The same purpose with one round trip less and no state between the calls except in the database. It uses the registered planet and
+fresh random numbers instead of two new planets. Four short messages: the client asks, the server answers with its proof, the client checks it and answers with its own
 proof, the server opens a session.
 
 ```python
@@ -101,7 +223,7 @@ In the browser one call does it, given two URLs on your server that call `challe
 
     const result = await new osf.LoginClient('이순신', await osf.Key.load('이순신')).login('/challenge', '/login')
 
-Complete sites: `examples/python/web_login.py`, `examples/php/web_login.php`.
+For both kinds of login:
 
 - Set `site` on the server. Both proofs then contain the address, and a phishing site that forwards every message to the real
   server is refused. The browser's `login()` adds the address of its URL by itself, so without `site` on the server it fails.
@@ -112,6 +234,8 @@ Complete sites: `examples/python/web_login.py`, `examples/php/web_login.php`.
 - A lost device means a lost key. Plan how a user proves who they are before you `remove` and `enroll` them again.
 
 ## Device link
+
+The channel under `Meeting`, for devices that stay connected and exchange commands. Its two planets last until the link expires.
 
 ```python
 key = osf.new_key()                                   # already present in both devices

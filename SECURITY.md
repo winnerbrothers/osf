@@ -19,8 +19,10 @@ We aim to answer within five working days. This policy does not authorise testin
 |---|---|
 | `sign`, `verify`, login | HMAC-SHA-256 is a pseudorandom function; the 256-bit key is secret and random |
 | `encrypt`, files, frames | the above, and AES-256-GCM is a secure authenticated cipher |
-| `Link`: authentication | the above |
-| `Link`: recorded traffic stays secret after the key leaks | X25519, or with `X25519MLKEM768` at least one of X25519 and ML-KEM-768 |
+| `Link`, `Meeting`: authentication | the above |
+| `Meeting`: other acts stay closed when the keys of one leak | the planets and the one-time keys of every act are independent random values, forgotten at its end |
+| `StoragePlanet`: the file cannot be read after the end | the above, and that the owner's device forgets the seed and its clock is right |
+| `Link`, `Meeting`: recorded traffic stays secret after the key leaks | X25519, or with `X25519MLKEM768` at least one of X25519 and ML-KEM-768 |
 | `lock_key` | the strength of the password (PBKDF2-HMAC-SHA-256, 600,000 rounds) |
 
 The planet rotation is an input to key derivation and adds no strength of its own. The argument is written out in the
@@ -28,16 +30,20 @@ accompanying paper (preprint, not peer reviewed). There is no machine-checked pr
 
 ## Out of scope: attacks that succeed
 
-1. **A stolen key or a compromised device.** Both sides of a symmetric system hold the same secret.
+1. **A stolen registered key or a compromised device.** Both sides hold the same registered key. A thief can start new meetings
+   under that name until the key is replaced.
 2. **Relay inside the time window.** Genuine frames forwarded unchanged are accepted. `max_rtt_ms` narrows this.
 3. **Jamming and traffic blocking.** Noticed, not prevented.
 4. **Traffic analysis.** Times, sizes and, in handshakes, device ids are visible.
 5. **Disputes.** Either key holder could have produced a `sign` token.
-6. **Request floods.** Limit rates in front of `LoginServer.challenge` and `Link.accept`.
+6. **Request floods.** Limit rates in front of `LoginServer.challenge`, `LoginServer.meet`, `Meeting.accept` and `Link.accept`.
+7. **A disturbed start.** One altered message among the first six ends a meeting; the act has to be started again.
+8. **What a recipient has read.** The end of a storage planet does not remove copies made before.
 
 ## Keys in memory
 
-Without an HSM, keys live in process memory. Python, PHP and JavaScript cannot guarantee that memory is wiped. Rust
+Without an HSM, keys live in process memory. At the end of a meeting the library drops
+the planets and the keys, but Python, PHP and JavaScript cannot guarantee that memory is wiped. Rust
 wipes keys when they are dropped. Browsers hold saved keys as non-extractable WebCrypto keys: page scripts can use them
 but not read them, so a script injection can act as the user while the page is open.
 

@@ -25,7 +25,58 @@
 
 5. 저장한 폴더에서 `python hello.py`를 실행합니다.
 
-## 2. 프로그래밍 없이 파일 암호화하기
+## 2. 행위마다 두 행성 생성하기
+
+OSF의 핵심 기능입니다. 로그인, 출입문 개방, 송금, 대화 등 행위 하나마다 양측이 행성을 하나씩 생성하고, 상호인증이 끝나면 전용 암호화 채널로 작업을 처리한 뒤 두 행성을 폐기합니다. 이 기능은 GitHub의 최신 소스에 포함되어 있으며, 공개된 패키지 0.3.2에는 아직 없습니다. 다음 명령으로 설치합니다. [Git](https://git-scm.com)이 필요합니다.
+
+```bash
+pip install "git+https://github.com/winnerbrothers/osf#subdirectory=python"
+```
+
+```python
+import osf
+
+key = osf.new_key()                                             # 양측에 1회 등록하는 비밀 키
+door  = osf.Meeting.accept(key, "정문", "이순신", {"열기"})        # 정문이 허용하는 행위
+phone = osf.Meeting.request(key, "이순신", "정문", "열기")        # 이순신의 휴대전화
+
+message, turn = phone.start(), door                             # 7개의 짧은 메시지. 전송 수단은 자유
+while message is not None:
+    message = turn.step(message)
+    turn = phone if turn is door else door
+
+print("두 행성:", *phone.planets)
+print(phone.hear(door.finish("문이 열렸습니다")).decode())         # 마지막 메시지
+print("소멸 여부:", not phone.alive and not door.alive)            # True
+```
+
+예제는 한 프로그램에서 양측을 실행합니다. 실제로는 각 메시지를 네트워크로 전송하며, 상대 이름이나 키가 다르거나 허용하지 않은 행위이면 `Rejected`가 발생하고 접속이 종료됩니다. 대화처럼 오래 걸리는 작업은 `finish()` 전에 `say()`와 `hear()`를 필요한 만큼 반복합니다.
+
+## 3. 유효 기간이 있는 자료 전달하기
+
+저장공간 행성은 크기가 저장 용량이고, 수명이 다하면 내용도 열람할 수 없습니다. 다음은 자료를 8시간 동안만 열람하게 하는 예입니다.
+
+```python
+import io
+
+data = "설계 도면".encode() * 1000
+planet = osf.StoragePlanet(len(data), 8 * 3600_000, "김좌진")     # 용량, 수명, 수신자
+file = io.BytesIO()
+planet.pack(io.BytesIO(data), file)                              # 이 파일은 어떤 방법으로 보내도 됩니다
+
+viewer = osf.Visitor(file)                                       # 김좌진의 장치
+ask, answer = viewer.meeting(key, "김좌진", "이순신"), planet.meeting(key, "이순신")
+message, turn = ask.start(), answer
+while message is not None:
+    message = turn.step(message)
+    turn = ask if turn is answer else answer
+seen = b"".join(viewer.read(ask, i, planet.answer(answer, viewer.ask(ask, i))) for i in range(viewer.pieces))
+print("열람 일치:", seen == data)
+```
+
+열람하는 동안 소유자의 장치가 연결되어 있어야 합니다. 수신자가 수명 안에 열람하면서 저장한 사본은 회수할 수 없습니다.
+
+## 4. 프로그래밍 없이 파일 암호화하기
 
 `pip install planet-osf`를 완료했다면 명령만으로 사용할 수 있습니다.
 
@@ -39,7 +90,7 @@ osf decrypt my.key 사진.osf 사진복원.jpg
 
 설치 없이 브라우저에서 처리하려면 [암호화 페이지](https://planet.winnerbrothers.org/demo/encrypt)를 사용할 수 있습니다. 파일은 서버로 전송되지 않습니다.
 
-## 3. PHP에서 사용하기
+## 5. PHP에서 사용하기
 
 1. [osf.php](https://raw.githubusercontent.com/winnerbrothers/osf/v0.3.2/php/osf.php)를 내려받아 PHP 프로젝트에 넣습니다. 파일 하나로 동작합니다.
 2. 다음과 같이 호출합니다. PHP 8.1 이상이 필요합니다.
@@ -56,7 +107,7 @@ osf decrypt my.key 사진.osf 사진복원.jpg
 
 JavaScript, Java, C#, Go, Rust, C 설치 방법은 [Installation](INSTALL.md)에 있습니다.
 
-## 4. 웹사이트 로그인에 적용하기
+## 6. 웹사이트 로그인에 적용하기
 
 실행 가능한 예제가 포함되어 있습니다. [GitHub 페이지](https://github.com/winnerbrothers/osf)에서 **Code → Download ZIP**으로 내려받아 압축을 해제하고 해당 폴더에서 실행합니다.
 
@@ -65,7 +116,7 @@ JavaScript, Java, C#, Go, Rust, C 설치 방법은 [Installation](INSTALL.md)에
 | Python | `python examples/python/web_login.py` | http://localhost:8421 |
 | PHP | `php -S localhost:8422 examples/php/web_login.php` | http://localhost:8422 |
 
-등록하면 키가 브라우저에 추출 불가 형식으로 저장되고, 이후에는 비밀번호 없이 상호인증으로 로그인합니다. 기존 사이트에 적용할 때는 예제 파일을 수정하는 방법이 가장 빠릅니다.
+등록하면 키가 브라우저에 추출 불가 형식으로 저장됩니다. 이후 로그인할 때마다 브라우저와 서버가 새 행성을 하나씩 생성하여 상호인증하고, 세션을 발급한 뒤 폐기합니다. 기존 사이트에 적용할 때는 예제 파일을 수정하는 방법이 가장 빠릅니다.
 
 운영 환경에서는 다음 사항을 지켜야 합니다.
 
@@ -73,7 +124,7 @@ JavaScript, Java, C#, Go, Rust, C 설치 방법은 [Installation](INSTALL.md)에
 - 서버 마스터 키를 `OSF_MASTER_KEY` 환경 변수로 전달하고 데이터베이스와 분리하여 보관합니다.
 - 기기를 분실한 사용자의 본인 확인과 키 재발급 절차를 마련합니다.
 
-## 5. 드론·장비 통신 시험
+## 7. 드론·장비 통신 시험
 
 내려받은 폴더에서 실행하면 지상국, 드론, 공격자, 전파 방해를 한 컴퓨터 안에서 재현합니다.
 
@@ -83,7 +134,7 @@ python examples/python/drone_link.py
 
 위조·변조·재전송된 명령은 실행되지 않으며, 통신이 완전히 차단되면 드론의 상태가 `return_home`으로 전환됩니다.
 
-## 6. 문제 해결
+## 8. 문제 해결
 
 | 증상 | 조치 |
 |---|---|

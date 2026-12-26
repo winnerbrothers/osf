@@ -68,6 +68,12 @@ export class LoginServer {
   /** New key for an existing user in one step; ends all sessions. Ask for a login with the old key first. */
   replaceKey(user: string, keyText?: string): Promise<string>
   remove(user: string): Promise<void>
+  /** Our side of a meeting with this user. The user's side is Meeting.request(key, user, site, act). */
+  meet(user: unknown, acts?: Iterable<string>, opt?: MeetingOptions): Promise<Meeting>
+  /** Ready, alive, and the user's key has not been replaced since. Check it before carrying out an act. */
+  holds(m: Meeting): Promise<boolean>
+  /** Session token for a meeting with the act "login". */
+  session(m: Meeting): Promise<string | null>
   challenge(user: unknown, clientNonce: unknown): Promise<LoginChallenge>
   login(a: unknown): Promise<string | null>
   whoami(token: unknown): Promise<string | null>
@@ -106,6 +112,50 @@ export class Link {
   static accept(key: string | Key, me: string, peer: string, opt?: LinkOptions): Link
   readonly channel: Channel | null
   readonly rttMs: number | null
+  /** Addresses of the two planets, once the handshake is complete. */
+  readonly planets: [string, string] | null
   hello(): Promise<Uint8Array>
   step(msg: Uint8Array): Promise<Uint8Array | null>
+}
+export interface MeetingOptions extends LinkOptions { /** End when the peer is silent this long; null: never. Default 60000. */ idleMs?: number | null }
+/** Two planets made for one act, gone when the act is done. */
+export class Meeting {
+  static request(key: string | Key, me: string, peer: string, act: string, data?: Data, opt?: MeetingOptions): Meeting
+  static accept(key: string | Key, me: string, peer: string, allowed: Iterable<string>, opt?: MeetingOptions): Meeting
+  readonly act: string | null
+  readonly data: Uint8Array
+  readonly ready: boolean
+  readonly alive: boolean
+  readonly planets: [string, string] | null
+  /** For the program that uses it. */
+  note: unknown
+  start(): Promise<Uint8Array>
+  step(msg: Uint8Array): Promise<Uint8Array | null>
+  say(data: Data): Promise<Uint8Array>
+  hear(msg: Uint8Array): Promise<Uint8Array>
+  finish(data?: Data): Promise<Uint8Array>
+  end(): void
+}
+/** Data with a limited life. The owner keeps this object; the packed file may be copied anywhere. */
+export class StoragePlanet {
+  constructor(size: number, lifeMs: number, recipient: string)
+  readonly id: Uint8Array
+  readonly size: number
+  readonly lifeMs: number
+  readonly recipient: string
+  readonly born: number
+  readonly radius: number
+  readonly alive: boolean
+  pack(data: Blob | Uint8Array): Promise<Blob>
+  meeting(key: string | Key, me: string, opt?: MeetingOptions): Meeting
+  answer(m: Meeting, msg: Uint8Array): Promise<Uint8Array>
+  end(): void
+}
+export class Visitor {
+  static open(file: Blob): Promise<Visitor>
+  readonly id: Uint8Array
+  readonly pieces: number
+  meeting(key: string | Key, me: string, owner: string, opt?: MeetingOptions): Meeting
+  ask(m: Meeting, i: number): Promise<Uint8Array>
+  read(m: Meeting, i: number, reply: Uint8Array): Promise<Uint8Array>
 }

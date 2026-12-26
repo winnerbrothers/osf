@@ -9,7 +9,7 @@
   pre { background: #f3f3f3; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere }
 </style>
 <h1>비밀번호 없는 로그인</h1>
-<p>아이디를 입력하고 등록하면 비밀 키가 이 브라우저에 저장됩니다. 이후에는 버튼 한 번으로 로그인합니다.</p>
+<p>아이디를 입력하고 등록하면 비밀 키가 이 브라우저에 저장됩니다. 이후에는 버튼 한 번으로 로그인합니다. 로그인할 때마다 이 브라우저와 서버가 새 행성을 하나씩 생성하여 상호인증하고, 완료되면 두 행성을 폐기합니다.</p>
 <p><input id="user" value="이순신" aria-label="아이디">
   <button id="join">등록</button> <button id="in">로그인</button> <button id="me">내 정보</button> <button id="out">로그아웃</button></p>
 <pre id="log">대기 중</pre>
@@ -30,8 +30,16 @@ on('join', async user => {
 on('in', async user => {
   const key = await osf.Key.load(user)
   if (!key) throw new Error('이 브라우저에 저장된 키가 없습니다. 먼저 등록하세요.')
-  const r = await new osf.LoginClient(user, key).login('/challenge', '/login')
-  return `로그인 성공: ${r.user}\n서버의 진위도 검증했습니다.`
+  // This browser and the server each make a planet for this login. location.origin stops a site that relays the messages.
+  const m = osf.Meeting.request(key, user, location.origin, 'login', '', { deltaMs: 5000 })
+  let out = await m.start(), id
+  while (true) {
+    const r = await post('/meet', { user, id, m: osf.toHex(out) }), answer = osf.fromHex(r.m)
+    id = r.id
+    if (m.ready) { await m.hear(answer); break }                 // the last message: both planets are gone
+    out = await m.step(answer)                                 // refuses a server without this user's key
+  }
+  return `로그인 성공: ${user}\n이번 로그인에 사용한 두 행성은 소멸했습니다.\n${m.planets.join('\n')}`
 })
 on('me', async () => `현재 로그인: ${(await post('/me')).user ?? '없음'}`)
 on('out', async () => { await post('/logout'); return '로그아웃했습니다.' })

@@ -1,9 +1,13 @@
 # Installation
 
+`Meeting` and `StoragePlanet` are in the `main` branch and not yet in the published package 0.3.2. To use them, take the lines marked
+*main*.
+
 ## Python 3.9+
 
 ```bash
 pip install planet-osf             # import name: osf
+pip install "git+https://github.com/winnerbrothers/osf#subdirectory=python"      # main
 pip install "planet-osf[hsm]"      # adds PKCS#11 hardware keys
 ```
 
@@ -16,6 +20,7 @@ One file; needs the `openssl` extension, and `sodium` for device links. Both shi
 
 ```bash
 curl -O https://raw.githubusercontent.com/winnerbrothers/osf/v0.3.2/php/osf.php
+curl -O https://raw.githubusercontent.com/winnerbrothers/osf/main/php/osf.php      # main
 ```
 
 Or with Composer, straight from GitHub (the package is not on Packagist):
@@ -31,6 +36,7 @@ One file for browsers (https or localhost), Node.js 20+, Deno and Bun.
 
 ```bash
 npm install github:winnerbrothers/osf#v0.3.2      # import * as osf from 'planet-osf'
+npm install github:winnerbrothers/osf             # main
 ```
 
 In a page, copy `js/osf.js` to your own server and import it from there. Loading security code from someone else's server
@@ -43,6 +49,8 @@ No dependencies. Not on Maven Central; build it once from source:
 ```bash
 git clone -b v0.3.2 https://github.com/winnerbrothers/osf && cd osf/java && mvn install
 ```
+
+For *main*, leave out `-b v0.3.2`, here and for .NET.
 
 Then depend on `org.winnerbrothers:planet-osf:0.3.2`. Kotlin and Scala use the same jar. Usage: [java/README.md](../java/README.md).
 
@@ -60,6 +68,7 @@ dotnet add reference osf/dotnet/PlanetOsf/PlanetOsf.csproj
 ## Go 1.24+
 
 ```bash
+go get github.com/winnerbrothers/osf/go@main      # main
 go get github.com/winnerbrothers/osf/go@v0.3.2    # import osf "github.com/winnerbrothers/osf/go"
 ```
 

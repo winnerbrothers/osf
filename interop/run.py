@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,6 +28,40 @@ def link(pair):
     ea, eb = pa.communicate(timeout=50)[1].decode(), pb.communicate(timeout=50)[1].decode()
     good = pa.returncode == pb.returncode == 0 and ea.startswith("ok") and ("c" in pair or ea.split()[1] == eb.split()[1])
     return good, f"link {a} -> {b}", "" if good else ea + eb
+
+
+RUN = {"python": [sys.executable], "php": ["php"], "js": ["node"]}
+EXT = {"python": ".py", "php": ".php", "js": ".mjs"}
+
+
+def talk(first, second):
+    """Connect the two programs with pipes; both must end with the same "ok ..." line."""
+    r1, w1 = os.pipe()
+    r2, w2 = os.pipe()
+    pa = subprocess.Popen(first, cwd=HERE, stdin=r2, stdout=w1, stderr=subprocess.PIPE)
+    pb = subprocess.Popen(second, cwd=HERE, stdin=r1, stdout=w2, stderr=subprocess.PIPE)
+    [os.close(f) for f in (r1, w1, r2, w2)]
+    ea, eb = pa.communicate(timeout=50)[1].decode(), pb.communicate(timeout=50)[1].decode()
+    good = pa.returncode == pb.returncode == 0 and ea.startswith("ok ") and ea == eb
+    return good, "" if good else ea + eb
+
+
+def meet(pair):
+    a, b = pair
+    k = osf.new_key()
+    good, info = talk(RUN[a] + ["meet" + EXT[a], "request", k, "이순신", "정문"], RUN[b] + ["meet" + EXT[b], "accept", k, "정문", "이순신"])
+    return good, f"meeting {a} -> {b}", info
+
+
+def store(pair):
+    a, b = pair
+    k = osf.new_key()
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "f")
+        own = RUN[a] + ["store" + EXT[a], "own", k, path]
+        # the visitor needs the file, so it starts when the owner has written it
+        good, info = talk(own, [sys.executable, "after.py", path] + RUN[b] + ["store" + EXT[b], "visit", k, path])
+    return good, f"storage {a} -> {b}", info
 
 
 def call(lang, *args):
@@ -60,6 +95,7 @@ def data(pair):
 
 
 jobs = [(link, p) for p in itertools.product(LANG, LANG)] + [(data, p) for p in itertools.product(CALL, CALL)]
+jobs += [(meet, p) for p in itertools.product(RUN, RUN)] + [(store, p) for p in itertools.product(('python', 'js'), repeat=2)]
 with ThreadPoolExecutor(4) as ex:
     res = list(ex.map(lambda j: j[0](j[1]), jobs))
 for good, name, info in res:

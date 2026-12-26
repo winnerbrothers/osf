@@ -27,6 +27,7 @@ import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import javax.crypto.KeyAgreement;
@@ -71,6 +72,7 @@ public final class Link {
     private int step = 0;
     private boolean dead = false;
     private Channel channel;
+    List<String> planets;                                // addresses of both tokens, known when the channel is
     private double rttMs = Double.POSITIVE_INFINITY;
 
     // Handshake state, dropped at the end. Times are milliseconds; `sent` and `start` are on the monotonic clock.
@@ -158,7 +160,8 @@ public final class Link {
         }
     }
 
-    private void fail() {
+    /** Ends the handshake and forgets its keys. */
+    synchronized void fail() {
         dead = true;
         forget();
     }
@@ -320,6 +323,7 @@ public final class Link {
         byte[] ka = expand("osf ch a>b", h), kb = expand("osf ch b>a", h);
         long expires = Math.min(token1.t1(), token2.t1()) + activeMs;
         String id = hex(h).substring(0, 16);
+        planets = List.of(token1.addr(), token2.addr());
         double offset = peerTime - peerMono;             // a pause here cannot shift the clock
         channel = initiator ? new Channel(kb, ka, token2, token1, offset, deltaMs, expires, id)
             : new Channel(ka, kb, token1, token2, offset, deltaMs, expires, id);

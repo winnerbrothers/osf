@@ -153,6 +153,7 @@ type Channel struct {
 	base           int64
 	start          time.Time // link time runs on the monotonic clock
 
+	use    sync.RWMutex // held for reading while a key is in use, so that Close cannot clear it halfway
 	mu     sync.Mutex
 	tx, rx func() *direction // nil after Close
 	seq    uint64            // next number to send
@@ -176,6 +177,8 @@ func (c *Channel) Seal(data []byte) ([]byte, error) { return c.SealTyped(0, data
 
 // SealTyped is [Channel.Seal] with a type of your choice, which is authenticated but not secret.
 func (c *Channel) SealTyped(typ byte, data []byte) ([]byte, error) {
+	c.use.RLock()
+	defer c.use.RUnlock()
 	c.mu.Lock()
 	t, seq, d := c.now(), c.seq, c.tx
 	if d == nil || t >= c.expires || seq >= maxFrames {
@@ -203,6 +206,8 @@ func (c *Channel) OpenTyped(frame []byte) (typ byte, data []byte, err error) {
 	if len(frame) < headLen+16 || frame[0] != 1 {
 		return 0, nil, errMalformed
 	}
+	c.use.RLock()
+	defer c.use.RUnlock()
 	head := append([]byte(nil), frame[:headLen]...)
 	seq, ut := binary.BigEndian.Uint64(head[2:]), binary.BigEndian.Uint64(head[10:])
 	c.mu.Lock()
@@ -232,10 +237,20 @@ func (c *Channel) OpenTyped(frame []byte) (typ byte, data []byte, err error) {
 	return head[1], data, nil
 }
 
-// Close forgets the keys. Go cannot guarantee that memory is wiped.
+// Close forgets the keys and both planet tokens. It clears them first, but Go cannot guarantee that no copy is left in memory.
 func (c *Channel) Close() {
+	c.use.Lock()
+	defer c.use.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for _, f := range []func() *direction{c.tx, c.rx} {
+		if f != nil {
+			d := f()
+			clear(d.key)
+			*d.tok = planetToken{}
+			d.key, d.tok = nil, nil
+		}
+	}
 	c.tx, c.rx = nil, nil
 }
 

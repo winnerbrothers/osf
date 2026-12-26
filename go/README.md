@@ -1,6 +1,6 @@
 # OSF for Go
 
-Encryption, signed data, passwordless login and secure device links. Go 1.24 or newer, standard library only.
+Encryption, signed data, passwordless login, secure device links and meetings. Go 1.24 or newer, standard library only.
 Produces and accepts the same data as OSF for Python, PHP, JavaScript, Rust and C.
 
 ## Install
@@ -81,6 +81,46 @@ data, err := drone.Channel().Open(frame)
 Check every error in a real program. The link uses X25519 with ML-KEM-768, like Python with a recent `cryptography`
 package. For a device that runs PHP, JavaScript, Rust or C, set `link.Suite = osf.SuiteX25519` before the first message.
 
+## Meeting
+
+A meeting is a link for one act: a login, a transfer, opening a door, a conversation. Each side makes a planet token for it,
+and both are forgotten when the act is done.
+
+```go
+key := osf.NewKey() // already present in both devices
+phone, _ := osf.RequestMeeting(key, "phone", "door", "open", []byte("front"))
+door, _ := osf.AcceptMeeting(key, "door", "phone", []string{"open"}) // the acts it allows
+
+msg, err := phone.Start()
+for to, from := door, phone; msg != nil && err == nil; to, from = from, to {
+	msg, err = to.Step(msg) // seven messages over any transport
+}
+if err != nil {
+	log.Fatal(err) // wrong key, name or act
+}
+fmt.Println(door.Act(), string(door.Data())) // open front
+
+question, _ := door.Say([]byte("which floor?")) // any number of messages, both ways
+heard, _ := phone.Hear(question)
+last, _ := phone.Finish([]byte("2")) // the last one; the phone's side is over
+answer, _ := door.Hear(last)         // and now the door's side
+```
+
+After the end `Alive()` is false and every message is refused with the reason `the planets are gone`. A meeting also ends:
+
+- when the handshake fails or the act is not allowed;
+- when `End()` is called, which does not tell the other side;
+- after one minute without a valid message from the other side (`Idle`; 0 switches this off);
+- one hour after the start (`Active`).
+
+The two time limits are checked during calls, so a waiting program should call `Alive()` now and then. Set `Idle`, `Active`,
+`Suite` and the other fields before the first message. Once the handshake is complete, a forged, damaged, repeated or old
+message is refused and does not end the meeting.
+
+If the last message is lost, one side does not learn the result. For an act that must not be done twice, put an identifier in
+the data, so that a second meeting can ask what happened. The key stays on both devices: whoever steals it can start new
+meetings.
+
 ## Transactions that count once
 
 ```go
@@ -97,7 +137,7 @@ second, _ := bank.Accept(key, tx, signed)
 ## Errors
 
 `osf.Reason(err)` gives the reason if data was refused, for example `malformed`, `forged`, `replay`, `stale` or `expired`.
-`Decrypt`, `Verify`, login servers and channels can be used from many goroutines; a `Link` or `LoginClient` from one.
+`Decrypt`, `Verify`, login servers, channels and meetings can be used from many goroutines; a `Link` or `LoginClient` from one.
 
 ## Tests
 

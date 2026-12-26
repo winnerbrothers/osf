@@ -8,7 +8,7 @@
 // https://github.com/winnerbrothers/osf
 
 // No arguments: known answers and behaviour tests; exit code 1 on failure.
-// With arguments it speaks the protocols of interop/: `connect|accept key me peer`, `["function", ...]`, or a file of fuzz cases.
+// With arguments it speaks the protocols of interop/: `connect|accept key me peer`, `request|admit key me peer` (a meeting), `["function", ...]`, or a file of fuzz cases.
 // `["serve"]` is a login server for interop.py.
 using System.Globalization;
 using System.Net;
@@ -21,7 +21,7 @@ using System.Text.Json.Nodes;
 using PlanetOsf;
 
 Console.OutputEncoding = new UTF8Encoding(false);
-if (args.Length == 4) return Peer(args);
+if (args.Length == 4) return args[0] is "request" or "admit" ? MeetingPeer(args) : Peer(args);
 if (args.Length == 1) { Console.Write(args[0].StartsWith('[') ? Call(args[0]) : Fuzz(args[0])); return 0; }
 
 int n = 0, fail = 0;
@@ -34,7 +34,7 @@ string key = Osf.NewKey(), other = Osf.NewKey();
 const string Altered = "wrong key or altered data";
 
 var parts = new (string Name, Func<Task> Run)[] { ("known answers", Kat), ("data", Data), ("login", Login), ("transactions", Tx),
-    ("link", Handshake), ("channel", Frames), ("readme", ReadmeSame) };
+    ("link", Handshake), ("channel", Frames), ("meeting", Meetings), ("readme", ReadmeSame) };
 await Task.WhenAll(parts.Select(p => Task.Run(async () =>
 {
     try { await p.Run(); } catch (Exception e) { Ok(false, $"{p.Name}: {e}"); }
@@ -344,6 +344,139 @@ async Task Frames()
     Ok(Refusal(() => b.Open(one)) == "expired" && Refusal(() => a.Seal("x")) != null, "expired");
 }
 
+/// Passes messages back and forth until there is none left; `log` collects them.
+(Meeting B, Meeting A) Meet(Meeting b, Meeting a, List<byte[]>? log = null)
+{
+    var m = b.Start();
+    for (var turn = a; m != null; turn = turn == a ? b : a) { log?.Add(m); m = turn.Step(m); }
+    return (b, a);
+}
+(Meeting B, Meeting A) Both(string act = "대화", string data = "", string who = "이순신", string at = "김좌진", long? idleMs = 60_000, long deltaMs = 60_000, long activeMs = 3600_000) =>
+    Meet(Meeting.Request(key, who, at, act, data, idleMs, deltaMs, activeMs), Meeting.Accept(key, at, who, [act], idleMs, deltaMs, activeMs));
+static object? Field(object o, string name) => o.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(o);
+
+Task Meetings()
+{
+    const string gone = "the planets are gone", early = "the planets have not met yet";
+    // every act has its own two planets
+    var k2 = Osf.NewKey();
+    var ms = new[] { Meet(Meeting.Request(k2, "이순신", "김좌진", "대화"), Meeting.Accept(k2, "김좌진", "이순신", ["대화"])), Both("열기", at: "정문"), Both("열기", at: "정문") };
+    Ok(ms.All(p => p.A.Planets != null && p.A.Planets == p.B.Planets && p.A.Ready && p.B.Ready && p.A.Alive && p.B.Alive), "both sides ready with the same planets");
+    Ok(ms.SelectMany(p => new[] { p.B.Planets!.Value.Accepting, p.B.Planets.Value.Requesting }).Distinct().Count() == 6, "planets of their own");
+    var f = ms[1].B.Say("x");
+    foreach (var o in new[] { ms[0].A, ms[2].A }) Ok(Refusal(() => o.Hear(f)) == "forged" && o.Alive, "frame of another meeting");
+    Ok(ms[1].A.HearText(f) == "x" && Refusal(() => ms[1].A.Hear(f)) == "replay" && ms[1].A.Alive, "repeated frame does not end it");
+
+    // one use
+    var (b, a) = Both("송금", "{\"amount\":500}", at: "은행");
+    Ok(a.Act == "송금" && Encoding.UTF8.GetString(a.Data) == "{\"amount\":500}", "act and data");
+    var spare = b.Say("again");
+    var done = a.Finish("완료");
+    Ok(!a.Alive && b.Alive && b.HearText(done) == "완료" && !b.Alive, "final frame ends both sides");
+    foreach (var use in new Action[] { () => a.Hear(spare), () => b.Hear(done), () => b.Say("x"), () => a.Finish(), () => b.Step([]), () => a.Step(spare), () => b.Start() })
+        try { use(); Ok(false, "used after the end"); } catch (Rejected e) { Ok(e.Reason == gone, "after the end: " + e.Reason); }
+    a.End();
+    Ok(!a.Alive, "ending twice");
+
+    // nothing is kept after the end
+    foreach (var how in new Action<Meeting, Meeting>[] { (x, y) => x.Hear(y.Finish()), (x, y) => { x.End(); y.End(); } })
+    {
+        (b, a) = Both();
+        var kept = new[] { a, b }.Select(m => (M: m, C: (Channel)Field(m, "_ch")!)).Select(x => (x.M, x.C, Tk: (byte[])Field(x.C, "_tk")!, Rk: (byte[])Field(x.C, "_rk")!)).ToArray();
+        Ok(kept.All(x => x.Tk.Any(v => v != 0) && x.Rk.Any(v => v != 0) && Field(x.C, "_tt") != null && Field(x.C, "_rt") != null), "keys and planets while it lasts");
+        how(b, a);
+        Ok(kept.All(x => Field(x.M, "_link") == null && Field(x.M, "_ch") == null && new[] { "_tk", "_rk", "_tt", "_rt" }.All(n => Field(x.C, n) == null)), "references dropped");
+        Ok(kept.All(x => x.Tk.Concat(x.Rk).All(v => v == 0)), "keys overwritten");
+    }
+    var half = Meeting.Request(key, "b", "a", "x");
+    half.Start();
+    var secrets = Field(Field(half, "_link")!, "_s")!;
+    var priv = (byte[])secrets.GetType().GetField("Private")!.GetValue(secrets)!;
+    half.End();
+    Ok(priv.Length == 32 && priv.All(v => v == 0) && Refusal(() => half.Step([])) == gone, "ended during the handshake");
+
+    // the same planets for the whole act; only frames from the peer count against the idle limit
+    (b, a) = Both(idleMs: 300);
+    var planets = b.Planets;
+    var good = true;
+    for (var i = 0; i < 10; i++) { Thread.Sleep(50); good &= a.HearText(b.Say("" + i)) == "" + i && b.HearText(a.Say("" + i)) == "" + i; }
+    Ok(good && a.Planets == planets && b.Planets == planets, "a conversation longer than the idle limit");
+    f = b.Say("late");
+    for (var i = 0; i < 8; i++) { Thread.Sleep(50); Refusal(() => a.Say("anybody there?")); Refusal(() => a.Hear(new byte[60])); }
+    Ok(!a.Alive && Refusal(() => a.Hear(f)) == gone, "idle limit");
+    (b, a) = Both(idleMs: 100);
+    Thread.Sleep(200);
+    Ok(Refusal(() => a.Say("x")) == gone && Refusal(() => b.Finish()) == gone && Field(a, "_ch") == null, "idle limit without asking Alive");
+    (b, a) = Both(idleMs: null, activeMs: 300);
+    Ok(a.Alive && b.Alive, "before the active time has passed");
+    Thread.Sleep(400);
+    Ok(!a.Alive && Refusal(() => b.Say("x")) == gone, "active time");
+    (b, a) = Both(idleMs: null);
+    foreach (var m in new[] { a, b }) SetField(m, "_heard", (double)Field(m, "_heard")! - 3000_000);
+    Ok(a.Alive && b.Alive && a.HearText(b.Say("x")) == "x", "no idle limit");
+    (b, a) = Both();
+    foreach (var (m, ago, alive) in new[] { (a, 59_000, true), (b, 60_001, false) })
+    { SetField(m, "_heard", (double)Field(m, "_heard")! - ago); Ok(m.Alive == alive, $"default idle limit after {ago} ms"); }
+    (b, a) = Both(deltaMs: 100);
+    f = b.Say("x");
+    Thread.Sleep(200);
+    Ok(Refusal(() => a.Hear(f)) == "stale" && a.Alive, "late frame does not end it");
+
+    // a recorded meeting is useless
+    var log = new List<byte[]>();
+    Meet(Meeting.Request(key, "b", "a", "open"), Meeting.Accept(key, "a", "b", ["open"]), log);
+    Ok(log.Count == 7, "seven messages");
+    a = Meeting.Accept(key, "a", "b", ["open"]);
+    a.Step(log[0]);                                                          // anybody can repeat the first message
+    Ok(Refusal(() => a.Step(log[2])) is { } why && why != gone && !a.Ready && !a.Alive && Refusal(() => a.Step(log[2])) == gone, "recorded meeting");
+
+    // wrong partner or act
+    foreach (var (k, me, act, reason) in new[] { (other, "b", "open", "request not authentic"), (key, "c", "open", "wrong suite or identity"), (key, "b", "admin", "act not allowed"), (key, "b", "Open", "act not allowed") })
+    {
+        a = Meeting.Accept(key, "a", "b", ["open"]);
+        Ok(Refusal(() => Meet(Meeting.Request(k, me, "a", act), a)) == reason && !a.Alive && !a.Ready && a.Act == null && Field(a, "_link") == null, "refused: " + reason);
+    }
+    // message 7 made by hand on a plain link
+    (Channel B, Meeting A) Upto6()
+    {
+        var l = Link.Connect(key, "b", "a");
+        var x = Meeting.Accept(key, "a", "b", ["open", new string('a', 64)]);
+        for (var m = x.Step(l.Hello()); m != null;) m = l.Step(m) is { } r ? x.Step(r) : null;
+        return (l.Channel!, x);
+    }
+    byte[] open = [4, .. "open"u8];
+    foreach (var (type, body) in new (byte, byte[])[] { (0, open), (2, open), (3, open), (1, []), (1, [0]), (1, [5, .. "open"u8]), (1, [65, .. new byte[65]]), (1, [255]), (1, [2, 0xff, 0xfe]) })
+    {
+        var (c, x) = Upto6();
+        Ok(x.Alive && !x.Ready && Refusal(() => x.Step(c.Seal(body, type))) == "malformed" && !x.Alive && !x.Ready && Refusal(() => x.Step(c.Seal(open, 1))) == gone, $"malformed act, type {type}, {body.Length} bytes");
+    }
+    foreach (var act in new[] { "open", new string('a', 64) })
+    {
+        var (c, x) = Upto6();
+        Ok(Refusal(() => x.Say("x")) == early && Refusal(() => x.Hear(c.Seal("x"))) == early, "before the act is known");
+        var m7 = c.Seal([(byte)act.Length, .. Encoding.UTF8.GetBytes(act), 1, 2], 1);
+        var bad = (byte[])m7.Clone();
+        bad[^1] ^= 1;
+        Ok(Refusal(() => x.Step(bad)) == "forged" && x.Alive && x.Step(m7) == null && x.Ready && x.Act == act && x.Data.SequenceEqual(new byte[] { 1, 2 }), "forged act, then the real one");
+        Ok(Refusal(() => x.Step(m7)) == "the planets have met: use Say() and Hear()" && x.Alive, "step after the meeting");
+        Ok(Refusal(() => x.Hear(c.Seal("x", 1))) == "malformed" && Refusal(() => x.Hear(c.Seal("x", 3))) == "malformed" && x.HearText(c.Seal("x")) == "x", "other frame types");
+        Ok(x.HearText(c.Seal("end", 2)) == "end" && !x.Alive, "final frame made by hand");
+    }
+
+    // garbage does not end it
+    (b, a) = Both();
+    Ok(Enumerable.Range(0, 200).All(_ => Refusal(() => a.Hear(RandomNumberGenerator.GetBytes(60))) != null) && a.HearText(b.Say("still here")) == "still here", "garbage");
+    Parallel.For(0, 200, i => { if (i % 2 == 0) a.Hear(b.Say("p")); else b.Hear(a.Say("p")); });
+    Ok(a.Alive && b.Alive && b.Hear(a.Finish()).Length == 0, "several threads");
+
+    // misuse
+    foreach (var act in new[] { "", string.Concat(Enumerable.Repeat("가", 22)), "\ud800" })
+        try { Meeting.Request(key, "b", "a", act); Ok(false, "bad act accepted"); } catch (ArgumentException) { Ok(true, ""); }
+    Ok(Refusal(() => Meeting.Request(key, "b", "a", "x").Say("early")) == early && Refusal(() => Meeting.Accept(key, "a", "b", ["x"]).Start()) != null, "calls out of order");
+    return Task.CompletedTask;
+}
+static void SetField(object o, string name, object value) => o.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(o, value);
+
 async Task ReadmeSame()
 {
     static IEnumerable<string> Lines(string s) => s.Split('\n').Select(x => x.Trim()).Where(x => x != "" && x != "using PlanetOsf;");
@@ -368,6 +501,31 @@ static int Peer(string[] a)
     while (l.Channel == null) if (l.Step(In()) is { } m) Out(m);
     for (var i = 0; i < 5; i++) { Out(l.Channel.Seal($"{a[2]}:{i}")); if (l.Channel.OpenText(In()) != $"{a[3]}:{i}") return 1; }
     Console.Error.Write("ok " + l.Channel.Session + "\n");
+    return 0;
+}
+
+/// `request|admit key me peer`: one meeting; the accepting side sends the final frame.
+static int MeetingPeer(string[] a)
+{
+    void Out(byte[] b) { Console.Out.Write(Hex(b) + "\n"); Console.Out.Flush(); }
+    byte[] In() => UnHex(Console.ReadLine()!.Trim());
+    var asks = a[0] == "request";
+    var m = asks ? Meeting.Request(a[1], a[2], a[3], "열기", "문 3") : Meeting.Accept(a[1], a[2], a[3], ["열기"]);
+    if (asks) Out(m.Start());
+    while (!m.Ready) if (m.Step(In()) is { } r) Out(r);
+    if (m.Act != "열기" || Encoding.UTF8.GetString(m.Data) != "문 3") return 1;
+    if (asks)
+    {
+        Out(m.Say("두 명"));
+        if (m.HearText(In()) != "확인" || !m.Alive || m.HearText(In()) != "완료") return 1;
+    }
+    else
+    {
+        if (m.HearText(In()) != "두 명") return 1;
+        Out(m.Say("확인"));
+        Out(m.Finish("완료"));
+    }
+    Console.Error.Write($"ok {m.Planets!.Value.Accepting} {m.Planets.Value.Requesting} {(m.Alive ? "alive" : "gone")}\n");
     return 0;
 }
 

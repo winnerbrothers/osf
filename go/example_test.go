@@ -70,6 +70,30 @@ func ExampleLink() {
 	// Output: turn left <nil>
 }
 
+func ExampleMeeting() {
+	key := osf.NewKey() // already present in both devices
+	phone, _ := osf.RequestMeeting(key, "phone", "door", "open", []byte("front"))
+	door, _ := osf.AcceptMeeting(key, "door", "phone", []string{"open"}) // the acts it allows
+
+	msg, err := phone.Start()
+	for to, from := door, phone; msg != nil && err == nil; to, from = from, to {
+		msg, err = to.Step(msg) // seven messages over any transport
+	}
+	if err != nil {
+		log.Fatal(err) // wrong key, name or act
+	}
+	fmt.Println(door.Act(), string(door.Data())) // open front
+
+	question, _ := door.Say([]byte("which floor?")) // any number of messages, both ways
+	heard, _ := phone.Hear(question)
+	last, _ := phone.Finish([]byte("2")) // the last one; the phone's side is over
+	answer, _ := door.Hear(last)         // and now the door's side
+	fmt.Println(string(heard), string(answer), phone.Alive(), door.Alive())
+	// Output:
+	// open front
+	// which floor? 2 false false
+}
+
 func ExampleTxVerifier() {
 	key := osf.NewKey()
 	tx := map[string]any{"to": "김좌진", "amount": 500} // whole numbers or text, no fractions

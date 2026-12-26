@@ -1,4 +1,4 @@
-"""Java with every other language: links, encryption, signatures, password-locked keys, login, files, hostile input.
+"""Java with every other language: links, meetings, encryption, signatures, password-locked keys, login, files, hostile input.
 
 python3 java/interop.py CLASS_DIRECTORY...     Uses the programs in interop/ for the other languages. Python is required;
                                                node, php and the C peer (OSF_C_PEER) are used if present.
@@ -20,23 +20,36 @@ JAVA = ["java", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-cp", os.pathsep
         "org.winnerbrothers.osf.Interop"]
 PEER = {"java": JAVA + ["peer"], "python": [sys.executable, "peer.py"]}
 CALL = {"java": JAVA + ["call"], "python": [sys.executable, "call.py"]}
+MEET = {"java": JAVA + ["meet"], "python": [sys.executable, "meet.py"]}
 for name, cmd, ext in (("js", "node", "mjs"), ("php", "php", "php")):
     if shutil.which(cmd):
-        PEER[name], CALL[name] = [cmd, "peer." + ext], [cmd, "call." + ext]
+        PEER[name], CALL[name], MEET[name] = [cmd, "peer." + ext], [cmd, "call." + ext], [cmd, "meet." + ext]
 if os.environ.get("OSF_C_PEER"):
     PEER["c"] = [os.environ["OSF_C_PEER"]]
 
 
-def link(a, b):
-    k = osf.new_key()
+def talk(first, second):
+    """Connects the two programs with pipes; returns what they report on stderr."""
     r1, w1 = os.pipe()
     r2, w2 = os.pipe()
-    pa = subprocess.Popen(PEER[a] + ["connect", k, "dev-1", "기지"], cwd=HERE, stdin=r2, stdout=w1, stderr=subprocess.PIPE)
-    pb = subprocess.Popen(PEER[b] + ["accept", k, "기지", "dev-1"], cwd=HERE, stdin=r1, stdout=w2, stderr=subprocess.PIPE)
+    pa = subprocess.Popen(first, cwd=HERE, stdin=r2, stdout=w1, stderr=subprocess.PIPE)
+    pb = subprocess.Popen(second, cwd=HERE, stdin=r1, stdout=w2, stderr=subprocess.PIPE)
     [os.close(f) for f in (r1, w1, r2, w2)]
     ea, eb = pa.communicate(timeout=50)[1].decode(), pb.communicate(timeout=50)[1].decode()
     assert pa.returncode == pb.returncode == 0 and ea.startswith("ok") and eb.startswith("ok"), ea + eb
+    return ea, eb
+
+
+def link(a, b):
+    k = osf.new_key()
+    ea, eb = talk(PEER[a] + ["connect", k, "dev-1", "기지"], PEER[b] + ["accept", k, "기지", "dev-1"])
     assert "c" in (a, b) or ea == eb, "different sessions"
+
+
+def meet(a, b):
+    k = osf.new_key()
+    ea, eb = talk(MEET[a] + ["request", k, "이순신", "정문"], MEET[b] + ["accept", k, "정문", "이순신"])
+    assert ea == eb and len(ea.strip()) == 3 + 64 + 1 + 64, "different planets"
 
 
 def call(lang, *args):
@@ -105,6 +118,8 @@ def fuzz(*_):
 jobs = [(fuzz, "java", "all")]
 for x in PEER:
     jobs += [(link, *p) for p in dict.fromkeys([("java", x), (x, "java")])]
+for x in MEET:
+    jobs += [(meet, *p) for p in dict.fromkeys([("java", x), (x, "java")])]
 for x in CALL:
     for f in (encrypt, sign, lock):
         jobs += [(f, *p) for p in dict.fromkeys([("java", x), (x, "java")])]

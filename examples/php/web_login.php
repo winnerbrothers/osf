@@ -37,12 +37,14 @@ try {
         case '/enroll':
             if (!is_string($d['user'] ?? null) || $d['user'] === '') reply(400, ['error' => 'bad request']);
             reply(200, ['key' => $srv->enroll($d['user'])]);
-        case '/challenge': reply(200, $srv->challenge($d['user'] ?? null, $d['nonce'] ?? null));
-        case '/login':
-            $token = $srv->login($d);
-            if ($token === null) reply(401, ['error' => 'login refused']);
+        case '/meet':                                           // four calls for one login
+            $msg = is_string($d['m'] ?? null) && strlen($d['m']) % 2 === 0 && ctype_xdigit($d['m']) ? hex2bin($d['m']) : reply(400, ['error' => 'bad request']);
+            $m = isset($d['id']) ? $srv->resume($d['id']) : $srv->meet($d['user'] ?? null);
+            $out = $m->step($msg);
+            if ($out !== null) reply(200, ['id' => $srv->hold($m), 'm' => bin2hex($out)]);
+            $token = $srv->session($m) ?? reply(401, ['error' => '로그인이 거부되었습니다']);
             $cookie($token);
-            reply(200, ['user' => $srv->whoami($token)]);
+            reply(200, ['m' => bin2hex($m->finish())]);         // both planets are gone
         case '/me': reply(200, ['user' => $srv->whoami($sid)]);
         case '/logout': $srv->logout($sid); $cookie(''); reply(200, new stdClass());
         default: reply(404, ['error' => 'not found']);
@@ -50,5 +52,5 @@ try {
 } catch (OSF\AlreadyEnrolled) {
     reply(409, ['error' => '이미 있는 아이디입니다']);
 } catch (OSF\Rejected) {
-    reply(400, ['error' => 'bad request']);
+    reply($path === '/meet' ? 401 : 400, ['error' => $path === '/meet' ? '로그인이 거부되었습니다' : 'bad request']);
 }

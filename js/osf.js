@@ -288,6 +288,30 @@ export class LoginServer {
   async #open(user, r) {
     return r === null ? null : Key.parse(await decryptText(await this.#m, r, 'user|' + user))
   }
+  /**
+   * Our side of a meeting (spec section 10) with this user, whose browser calls Meeting.request(key, user, site, act).
+   * When it is `ready`, call session(m) for a login, or holds(m) before carrying out another act.
+   * Names nobody has are refused like a wrong key.
+   */
+  async meet(user, acts = ['login'], opt = {}) {
+    if (!this.#site) throw new OsfError('the option site is needed: it is the name of this server in a meeting')
+    if (typeof user !== 'string' || !/^[^|\n]{1,128}$/u.test(user) || user === this.#site) throw new Rejected('malformed')
+    const rec = await this.#store.get('user', await shaHex(user))
+    const key = await this.#open(user, rec) ?? await Key.fromSeed(0, await (await this.#m).mac('dummy|' + user))
+    const m = Meeting.accept(key, this.#site, user, acts, { deltaMs: this.#delta, ...opt })
+    m.note = [user, rec]
+    return m
+  }
+  /** The planets of this meeting have met and are alive, and the user's key has not been replaced since. */
+  async holds(m) { return m.ready && m.alive && m.note[1] !== null && await this.#store.get('user', await shaHex(m.note[0])) === m.note[1] }
+  /** Session token for the user of a meeting with the act "login", or null. @returns {Promise<string|null>} */
+  async session(m) {
+    if (m.act !== 'login' || !await this.holds(m)) return null
+    const token = toHex(random(32)), u = await shaHex(m.note[0])      // only its hash is stored
+    await this.#store.put('sess', await shaHex(token), m.note[0], this.#ttl, u)
+    if (!await this.holds(m)) { await this.logout(token); return null }     // key replaced or user removed meanwhile
+    return token
+  }
   async challenge(user, clientNonce) {
     if (typeof user !== 'string' || user === '' || [...user].length > 256 || !isNonce(clientNonce)) throw new Rejected('malformed')
     await this.#store.purge()
@@ -420,7 +444,8 @@ export class Channel {
     }
     return { type: f[1], data }
   }
-  close() { this.#tk = this.#rk = null }
+  /** Forget the keys and both planets. */
+  close() { this.#tk = this.#rk = this.#tt = this.#rt = null }
 }
 
 const X = { name: 'X25519' }
@@ -436,7 +461,7 @@ const dh = async (kp, hex) => {
 /** Handshake: connect().hello(), then pass messages through step() until it returns null. */
 export class Link {
   #k; #n = 0; #dead = false; #busy = false; #s = {}
-  channel = null; rttMs = null
+  channel = null; rttMs = null; planets = null
   constructor(key, me, peer, ini, { deltaMs = 2000, activeMs = 3600_000, maxRttMs = null } = {}) {
     for (const id of [me, peer]) if (typeof id !== 'string' || !/^[^|\n]{1,128}$/u.test(id)) throw new TypeError('bad device id')
     if (me === peer) throw new TypeError('the two device ids must differ')
@@ -562,6 +587,164 @@ export class Link {
     const m = performance.now(), base = this.#linktime(m)
     this.channel = this.ini ? new Channel(kb, ka, s.t2, s.t1, base, m, this.deltaMs, exp, id)
       : new Channel(ka, kb, s.t1, s.t2, base, m, this.deltaMs, exp, id)
+    this.planets = [s.t1.addr, s.t2.addr]
     this.#s = {}
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Meeting (spec section 10): two planets made for one act, gone when it is done.
+// ---------------------------------------------------------------------------
+
+const DATA = 0, ACT = 1, FINAL = 2
+
+/**
+ *   const door = Meeting.accept(key, 'door', 'phone', ['open'])
+ *   const phone = Meeting.request(key, 'phone', 'door', 'open')
+ *   let m = await phone.start()                         // pass messages back and forth until step() returns null
+ *
+ * Ends with finish() on either side, end(), idleMs without a valid message from the peer (null: no limit), or activeMs.
+ * Forged or damaged messages are refused and do not end it.
+ */
+export class Meeting {
+  #link; #ch = null; #allowed; #idle; #heard = 0; #busy = false
+  ready = false; planets = null
+  /** For the program that uses it. */
+  note = null
+  constructor(link, act, data, allowed, idleMs) { this.#link = link; this.act = act; this.data = data; this.#allowed = allowed; this.#idle = idleMs }
+
+  static request(key, me, peer, act, data = '', { idleMs = 60_000, ...opt } = {}) {
+    const n = te.encode(act).length
+    if (typeof act !== 'string' || n < 1 || n > 64) throw new TypeError('an act has a name of 1 to 64 bytes')
+    return new Meeting(Link.connect(key, me, peer, opt), act, bytes(data), null, idleMs)
+  }
+  static accept(key, me, peer, allowed, { idleMs = 60_000, ...opt } = {}) {
+    if (typeof allowed === 'string') throw new TypeError('allowed is a list of act names')
+    return new Meeting(Link.accept(key, me, peer, opt), null, new Uint8Array(0), new Set(allowed), idleMs)
+  }
+
+  start() { return this.#there().hello() }
+  /** @returns {Promise<Uint8Array|null>} the next message for the peer, or null when there is nothing to send; then `ready` is true */
+  async step(msg) {
+    const link = this.#there()
+    if (this.#busy) throw new OsfError('step() is still running')
+    if (this.ready) throw new OsfError('the planets have met: use say() and hear()')
+    this.#busy = true
+    try {
+      if (!this.#ch) {
+        let out
+        try { out = await link.step(msg) } catch (e) { if (e instanceof Rejected) this.end(); throw e }
+        if (link.channel) {
+          this.#ch = link.channel; this.#heard = performance.now(); this.planets = link.planets
+          if (!this.#allowed) {
+            const a = te.encode(this.act)
+            out = await this.#ch.seal(concat(Uint8Array.of(a.length), a, this.data), ACT)
+            this.ready = true
+          }
+        }
+        return out
+      }
+      const { type, data: d } = await this.#ch.openTyped(msg)
+      let act = null
+      if (type === ACT && d[0] >= 1 && d[0] <= 64 && d.length > d[0]) try { act = td.decode(d.subarray(1, 1 + d[0])) } catch { /* refused below */ }
+      if (act === null || !this.#allowed.has(act)) { this.end(); throw new Rejected(act === null ? 'malformed' : 'act not allowed') }
+      this.act = act; this.data = d.slice(1 + d[0]); this.ready = true; this.#heard = performance.now()
+      return null
+    } finally { this.#busy = false }
+  }
+
+  say(data) { return this.#channel().seal(data, DATA) }
+  /** Data from the peer. After the peer's finish() the planets are gone and `alive` is false. */
+  async hear(msg) {
+    const { type, data } = await this.#channel().openTyped(msg)
+    this.#heard = performance.now()
+    if (type !== DATA && type !== FINAL) throw new Rejected('malformed')
+    if (type === FINAL) this.end()
+    return data
+  }
+  /** Last message of the act. This side's planets are gone at once, the peer's when the message arrives. */
+  async finish(data = '') { const out = this.#channel().seal(data, FINAL); this.end(); return out }
+  /** Forget both planets and all keys. JavaScript cannot guarantee that memory is wiped. */
+  end() { this.#ch?.close(); this.#link = this.#ch = null }
+  get alive() {
+    const c = this.#ch
+    if (c && (c.time() >= c.expires || this.#idle !== null && performance.now() - this.#heard > this.#idle)) this.end()
+    return this.#ch !== null
+  }
+  #there() {
+    if (this.#ch && !this.alive || !this.#link) throw new Rejected('the planets are gone')
+    return this.#link
+  }
+  #channel() {
+    if (!this.alive && !this.#link) throw new Rejected('the planets are gone')
+    if (!this.ready) throw new OsfError('the planets have not met yet')
+    return this.#ch
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Storage planet (spec section 11): data with a limited life. The owner keeps the planet, the file may be copied anywhere.
+// ---------------------------------------------------------------------------
+
+const PIECE = 1 << 20, STORAGE = 'osf.storage', STORMAGIC = 'OSFSTOR\n'
+const pieceAad = (id, i, last) => concat(id, be64(i), Uint8Array.of(last ? 1 : 0))
+const index = b => { const n = u64(b); if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Rejected('malformed'); return Number(n) }
+
+export class StoragePlanet {
+  #seed = random(32); #loaded = false
+  id = random(16); born = Date.now()
+  /** @param {number} size most bytes it can carry @param {number} lifeMs from now @param {string} recipient */
+  constructor(size, lifeMs, recipient) {
+    if (!(size >= 0) || !(lifeMs > 0) || !recipient) throw new TypeError('bad size, life or recipient')
+    Object.assign(this, { size, lifeMs, recipient })
+  }
+  /** Radius of a sphere with one unit of volume per byte. */
+  get radius() { return Math.cbrt(3 * this.size / (4 * Math.PI)) }
+  get alive() {
+    const now = Date.now()
+    if (now < this.born - 1000 || now >= this.born + this.lifeMs) this.#seed = null
+    return this.#seed !== null
+  }
+  end() { this.#seed = null }
+  #key(i) {
+    if (!this.alive) throw new Rejected('the planet is gone')
+    return hmac(this.#seed, concat(te.encode(LABEL + '|storage|'), this.id, be64(i)))
+  }
+  /** Encrypt once. @param {Blob|Uint8Array} data @returns {Promise<Blob>} */
+  async pack(data) {
+    const blob = data instanceof Blob ? data : new Blob([bytes(data)]), out = [te.encode(STORMAGIC), this.id]
+    if (blob.size > this.size) throw new OsfError('the planet is too small for this data')
+    if (this.#loaded) throw new OsfError('the planet is already loaded')
+    this.#loaded = true
+    const n = Math.max(1, Math.ceil(blob.size / PIECE))
+    for (let i = 0; i < n; i++)
+      out.push(await seal(await this.#key(i), new Uint8Array(12), new Uint8Array(await blob.slice(i * PIECE, (i + 1) * PIECE).arrayBuffer()), pieceAad(this.id, i, i === n - 1)))
+    return new Blob(out)
+  }
+  meeting(key, me, opt) { return Meeting.accept(key, me, this.recipient, [STORAGE], opt) }
+  /** The recipient asked for a piece in meeting m: give its key. Ends the meeting when the planet is gone. */
+  async answer(m, msg) {
+    const q = await m.hear(msg)
+    if (m.act !== STORAGE || toHex(m.data) !== toHex(this.id) || q.length !== 8) { m.end(); throw new Rejected('malformed') }
+    return this.alive ? m.say(await this.#key(index(q))) : m.finish()
+  }
+}
+
+/** The recipient's side: reads a packed file, one meeting per viewing. */
+export class Visitor {
+  #f
+  constructor(blob, id) { this.#f = blob; this.id = id; this.pieces = Math.max(1, Math.ceil((blob.size - 24) / (PIECE + 16))) }
+  static async open(blob) {
+    const h = new Uint8Array(await blob.slice(0, 24).arrayBuffer())
+    if (h.length !== 24 || toHex(h.subarray(0, 8)) !== toHex(te.encode(STORMAGIC))) throw new Rejected('not a storage planet')
+    return new Visitor(blob, h.slice(8))
+  }
+  meeting(key, me, owner, opt) { return Meeting.request(key, me, owner, STORAGE, this.id, opt) }
+  ask(m, i) { return m.say(be64(i)) }
+  async read(m, i, reply) {
+    const k = await m.hear(reply), at = 24 + i * (PIECE + 16)
+    if (k.length !== 32) throw new Rejected('the planet is gone')
+    const ct = new Uint8Array(await this.#f.slice(at, at + PIECE + 16).arrayBuffer())
+    return unseal(k, new Uint8Array(12), ct, pieceAad(this.id, i, i === this.pieces - 1), 'wrong key, altered or truncated file')
   }
 }

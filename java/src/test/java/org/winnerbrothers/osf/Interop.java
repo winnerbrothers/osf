@@ -21,9 +21,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The Java side of the cross-language tests. Same protocols as interop/peer.*, interop/call.* and interop/fuzz.*:
+ * The Java side of the cross-language tests. Same protocols as interop/peer.*, interop/meet.*, interop/call.* and interop/fuzz.*:
  *
  * peer connect|accept KEY ME PEER   one side of a link over stdin/stdout, one hex message per line, then 5 frames each way
+ * meet request|accept KEY ME PEER   one side of a meeting for the act 열기 the same way, then one message each way and a final one
  * call JSON                         one function call [name, arguments...], result as JSON
  * fuzz FILE                         accept (1) or refuse (0) for every case in the file
  * serve USER KEY                    login server: a JSON line [user, nonce] gives a challenge, an answer gives [session user]
@@ -35,6 +36,7 @@ public final class Interop {
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         switch (a[0]) {
             case "peer" -> peer(in, a[1], a[2], a[3], a[4]);
+            case "meet" -> meet(in, a[1].equals("request"), a[2], a[3], a[4]);
             case "call" -> print(Osf.canonicalTx(call((List<?>) Json.parse(a[1]))));
             case "fuzz" -> fuzz((Map<?, ?>) Json.parse(Files.readString(Path.of(a[1]))));
             case "serve" -> serve(in, a[1], a[2]);
@@ -67,6 +69,31 @@ public final class Interop {
         } catch (OsfException.Rejected e) {
             System.err.println("ok " + l.channel().session());
         }
+    }
+
+    private static void meet(BufferedReader in, boolean asks, String key, String me, String peer) throws IOException {
+        Meeting m = asks ? Meeting.request(key, me, peer, "열기", Crypto.utf8("문 1")) : Meeting.accept(key, me, peer, List.of("열기"));
+        if (asks) print(Crypto.hex(m.start()));
+        while (!m.ready()) {
+            byte[] out = m.step(Crypto.unhex(in.readLine().trim()));
+            if (out != null) print(Crypto.hex(out));
+        }
+        if (asks) {
+            print(Crypto.hex(m.say("하나")));
+            hear(m, in, "둘");
+            hear(m, in, "완료");
+        } else {
+            if (!m.act().equals("열기") || !Crypto.text(m.data()).equals("문 1")) throw new IllegalStateException("wrong act or data");
+            hear(m, in, "하나");
+            print(Crypto.hex(m.say("둘")));
+            print(Crypto.hex(m.finish("완료")));
+        }
+        if (m.alive()) throw new IllegalStateException("alive after the final message");
+        System.err.println("ok " + String.join(",", m.planets()));
+    }
+
+    private static void hear(Meeting m, BufferedReader in, String text) throws IOException {
+        if (!Crypto.text(m.hear(Crypto.unhex(in.readLine().trim()))).equals(text)) throw new IllegalStateException("wrong text");
     }
 
     private static Object call(List<?> f) {

@@ -8,9 +8,17 @@
 
 """Passwordless mutual login with server-side sessions. Spec section 8.
 
-Server:  srv = LoginServer(master_key, "osf.db")
+Two new planets for every login (spec section 10; needs a server that keeps the meeting between the messages):
+
+Server:  srv = LoginServer(master_key, "osf.db", site="https://example.com")
          key = srv.enroll("이순신")             # give this to the user once
-         hello = srv.challenge("이순신", cn)    # answer to the client's first message
+         m = srv.meet("이순신")                 # then m.step(message) until m.ready
+         token = srv.session(m); last = m.finish()
+Client:  m = Meeting.request(key, "이순신", "https://example.com", "login", suite="X25519")
+
+With the registered planet and two messages in each direction (spec section 8):
+
+Server:  hello = srv.challenge("이순신", cn)    # answer to the client's first message
          token = srv.login(answer)             # session token or None
 Client:  c = LoginClient("이순신", key); m = c.start(); answer = c.answer(hello)
 """
@@ -19,11 +27,12 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from typing import Dict, Optional, Union
+from typing import Collection, Dict, Optional, Union
 
 from . import box
 from .core import (Key, KeyLike, OsfError, Rejected, as_key, new_key, new_nonce, now_ms, tag,
                    verify_tag)
+from .meeting import Meeting
 from .store import Store
 
 CHALLENGE_TTL_MS = 60_000
@@ -85,7 +94,39 @@ class LoginServer:
         rec = rec or self.store.get("user", _uid(user))
         return Key.parse(box.decrypt_text(self._m, rec, aad="user|" + user)) if rec else None
 
-    # -- login -------------------------------------------------------------
+    # -- login with two planets made for it ----------------------------------
+    def meet(self, user: str, acts: Collection[str] = ("login",), *, suite: str = "X25519", **opt) -> Meeting:
+        """Our side of a meeting (spec section 10) with this user, whose program calls
+        `Meeting.request(key, user, site, act)`. When it is `ready`, call `session()` for a login, or `holds()` before
+        carrying out another act. Names nobody has are refused like a wrong key. Browsers need the suite X25519."""
+        if not self.site:
+            raise OsfError("LoginServer(site=...) is needed: it is this server's name in a meeting")
+        if not isinstance(user, str):
+            raise Rejected("malformed")
+        try:
+            rec = self.store.get("user", _uid(user))
+            key = self._user_key(user, rec) if rec else Key(0, self._m.mac(b"dummy|" + user.encode()))
+            m = Meeting.accept(key, self.site, user, acts, suite=suite, **{"delta_ms": self.delta_ms, **opt})   # type: ignore[arg-type]
+        except (UnicodeEncodeError, ValueError):
+            raise Rejected("malformed") from None
+        m.note = [user, rec]
+        return m
+
+    def holds(self, m: Meeting) -> bool:
+        """The planets of this meeting have met and are alive, and the user's key has not been replaced since."""
+        return m.ready and m.alive and m.note[1] is not None and self.store.get("user", _uid(m.note[0])) == m.note[1]
+
+    def session(self, m: Meeting) -> Optional[str]:
+        """Session token for the user of a meeting with the act "login", or None."""
+        if m.act != "login" or not self.holds(m):
+            return None
+        token = self._open_session(m.note[0])
+        if not self.holds(m):                            # key replaced or user removed meanwhile
+            self.logout(token)
+            return None
+        return token
+
+    # -- login with the registered planet ------------------------------------
     def challenge(self, user: str, client_nonce: str) -> Dict:
         if not isinstance(user, str) or not user or len(user) > 256 or not _is_nonce(client_nonce):
             raise Rejected("malformed")

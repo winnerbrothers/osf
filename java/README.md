@@ -73,6 +73,34 @@ byte[] order = drone.channel().open(frame);
 
 If a handshake message is lost, start again with a new `Link`. A peer in Python must use `suite="X25519"`.
 
+## Meeting
+
+A meeting is made for one act: a payment, opening a door, a conversation. Each side makes a planet for it, and both forget the
+planets and the keys made for the meeting when the act is done.
+
+```java
+Meeting phone = Meeting.request(key, "이순신", "정문", "열기");      // who asks, whom, and for what
+Meeting door = Meeting.accept(key, "정문", "이순신", Set.of("열기"));  // the acts this side allows
+byte[] n = phone.start();                                   // seven messages; send them over any network
+for (Meeting to = door; n != null; to = to == door ? phone : door) n = to.step(n);
+
+byte[] question = phone.say("which door?");                 // as many messages as you need, both ways
+String heard = new String(door.hear(question), "UTF-8");
+byte[] last = door.finish("opened");                        // the last message; the door's planets are gone
+String result = new String(phone.hear(last), "UTF-8");      // "opened"; now the phone's are gone too
+boolean over = !phone.alive() && !door.alive();             // true
+```
+
+`request` also takes data for the act; the other side reads `act()` and `data()` once `ready()` is true. A meeting also ends
+with `end()`, when the handshake fails or the act is not allowed, after 60 seconds without a valid message from the peer, and
+after one hour. To change the limits pass `new Meeting.Options().idleMs(...).activeMs(...)`; `Double.POSITIVE_INFINITY` switches the
+idle limit off. Once the planets have met, a forged, repeated or old message is refused and does not end the meeting. After
+the end every call that needs the planets throws `Rejected` with the reason "the planets are gone". A peer in Python must use
+`suite="X25519"`.
+
+If the last message is lost, one side does not learn the result. Put an identifier in the data of an act that must not be
+carried out twice.
+
 ## Errors
 
 Whatever is refused throws an `OsfException`, usually `OsfException.Rejected` with a `reason()`. `verify`, `login` and `whoami`

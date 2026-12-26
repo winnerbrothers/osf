@@ -13,7 +13,7 @@
 //	tok := osf.Sign(key, []byte("pay 100"))            // osf.Verify(key, []byte("pay 100"), tok) == true
 //
 // Refused data gives a *[Rejected] error with a reason. Package functions, [Key], [MemoryStore],
-// [LoginServer], [TxVerifier] and [Channel] are safe for concurrent use; [LoginClient] and [Link]
+// [LoginServer], [TxVerifier], [Channel] and [Meeting] are safe for concurrent use; [LoginClient] and [Link]
 // each serve one login or handshake at a time. Functions panic if given a nil or zero Key.
 //
 // Specification: spec/OSF.md in the repository.

@@ -417,6 +417,97 @@ func TestInteropLinkFrames(t *testing.T) {
 	}
 }
 
+// Whole meetings with Python, in both roles.
+func TestInteropMeeting(t *testing.T) {
+	type state struct {
+		Ready, Alive bool
+		Act, Data    string
+		Planets      [2]string
+	}
+	for _, suite := range []string{SuiteX25519, SuiteHybrid} {
+		for _, role := range []string{"request", "accept"} {
+			t.Run(fmt.Sprintf("go %ss %s", role, suite), func(t *testing.T) {
+				t.Parallel()
+				const user, door, act, data = "이순신", "정문", "열기", `{"층":3}`
+				r, k := startRemote(t, "python"), NewKey()
+				var m *Meeting
+				var e string
+				if role == "request" {
+					m = must(RequestMeeting(k, user, door, act, []byte(data)))
+					e = r.try(nil, "meeting", "accept", k.Text(), door, user, act, "", suite)
+				} else {
+					m = must(AcceptMeeting(k, door, user, []string{act}))
+					e = r.try(nil, "meeting", "request", k.Text(), user, door, act, data, suite)
+				}
+				if strings.Contains(e, "ML-KEM") {
+					missing(t, "a Python `cryptography` package with ML-KEM")
+				}
+				check(t, e == "", "Python: %s", e)
+				m.Suite = suite
+				bin := func(op string, args ...any) []byte {
+					t.Helper()
+					var s *string
+					r.do(&s, append([]any{op}, args...)...)
+					if s == nil {
+						return nil
+					}
+					return must(hex.DecodeString(*s))
+				}
+
+				var msg []byte
+				n := 1
+				if role == "request" {
+					msg = bin("mstep", hex.EncodeToString(must(m.Start())))
+					n++
+				} else {
+					msg = bin("mstart")
+				}
+				for msg != nil {
+					if msg = must(m.Step(msg)); msg != nil {
+						n++
+						if msg = bin("mstep", hex.EncodeToString(msg)); msg != nil {
+							n++
+						}
+					}
+				}
+				check(t, n == 7, "%d messages", n)
+				both := func(alive bool) {
+					t.Helper()
+					var py state
+					r.do(&py, "mstate")
+					want := state{true, alive, act, data, m.Planets()}
+					check(t, py == want, "Python: %+v, want %+v", py, want)
+					check(t, m.Ready() && m.Alive() == alive && m.Act() == act && string(m.Data()) == data, "Go: %v %v %s %s", m.Ready(), m.Alive(), m.Act(), m.Data())
+					check(t, len(want.Planets[0]) == 64 && len(want.Planets[1]) == 64 && want.Planets[0] != want.Planets[1], "planets: %v", want.Planets)
+				}
+				both(true)
+
+				for i := range 3 {
+					var s string
+					r.do(&s, "hear", hex.EncodeToString(must(m.Say(fmt.Append(nil, "질문 ", i)))))
+					check(t, s == fmt.Sprint("질문 ", i), "Python heard %q", s)
+					d, err := m.Hear(bin("say", fmt.Sprint("대답 ", i)))
+					check(t, err == nil && string(d) == fmt.Sprint("대답 ", i), "Go heard %q, %v", d, err)
+				}
+				both(true)
+
+				// the accepting side has the last word: once Python, once Go
+				if role == "request" {
+					d, err := m.Hear(bin("finish", "완료"))
+					check(t, err == nil && string(d) == "완료", "last message from Python: %q, %v", d, err)
+				} else {
+					var s string
+					r.do(&s, "hear", hex.EncodeToString(must(m.Finish([]byte("완료")))))
+					check(t, s == "완료", "last message from Go: %q", s)
+				}
+				both(false)
+				_, err := m.Say(nil)
+				check(t, Reason(err) == r.try(nil, "say", "") && Reason(err) == "the planets are gone", "after the end: %v", err)
+			})
+		}
+	}
+}
+
 // 4,000 damaged inputs: Go must accept and refuse exactly what Python, PHP and JavaScript do.
 func TestInteropFuzz(t *testing.T) {
 	if testing.Short() {

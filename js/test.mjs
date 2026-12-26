@@ -54,6 +54,20 @@ ok(await srv.logoutEverywhere('이순신') === 1 && await srv.whoami(r1 ?? r2) =
   st.put = async (kind, i, ...r) => { if (kind === 'sess') { await s.replaceKey('이순신'); id = i } return put(kind, i, ...r) }
   ok(await go(k2) === null && id && await st.get('sess', id) === null, 'key replaced during a login')
 }
+{ // login with two planets made for it
+  const st = new osf.MemoryStore(), site = 'https://bank.example', s = new osf.LoginServer(osf.newKey(), st, { site }), k1 = await s.enroll('이순신')
+  const go = async (k = k1, { user = '이순신', at = site, act = 'login', acts } = {}) => {
+    const b = osf.Meeting.request(k, user, at, act), a = await s.meet(user, acts)
+    for (let m = await b.start(), turn = a; m; turn = turn === a ? b : a) m = await turn.step(m)
+    const t = await s.session(a); await b.hear(await a.finish()); ok(!a.alive && !b.alive, 'gone after the login'); return [t, a]
+  }
+  const [t, m1] = await go(); ok(await s.whoami(t) === '이순신' && await s.session(m1) === null, 'login by meeting')
+  for (const f of [() => go(osf.newKey()), () => go(k1, { user: '김좌진' }), () => go(k1, { at: 'https://evil.example' }), () => go(k1, { act: 'transfer' }), () => s.meet('a|b'), () => s.meet(null), () => s.meet(site)]) ok(await refused(f), 'login by meeting refused')
+  ok((await go(k1, { act: 'transfer', acts: ['transfer'] }))[0] === null, 'a transfer opens no session')
+  const put = st.put.bind(st); st.put = async (kind, i, ...r) => { if (kind === 'sess') await s.replaceKey('이순신'); return put(kind, i, ...r) }
+  ok((await go())[0] === null && await refused(() => go()), 'key replaced during a login by meeting')
+  let need = false; try { await new osf.LoginServer(osf.newKey()).meet('x') } catch { need = true } ok(need, 'needs its site')
+}
 const tv = new osf.TxVerifier(), tx = await osf.signTx(uk, { to: '김좌진', amount: 5 })
 ok(await tv.accept(uk, { amount: 5, to: '김좌진' }, tx) && !await tv.accept(uk, { amount: 5, to: '김좌진' }, tx), 'tx once')
 
@@ -65,5 +79,62 @@ ok(good, 'frames with loss')
 const twice = await Promise.allSettled([B.channel.open(fr[0]), B.channel.open(fr[0])])
 ok(twice.filter(x => x.status === 'fulfilled').length === 1, 'concurrent replay')
 ok(await refused(async () => A.channel.open(await A.channel.seal('x'))), 'reflection')
+// ---- meetings: two planets for one act ----
+const txt = b => new TextDecoder().decode(b)
+const run = async (b, a, log = []) => { for (let m = await b.start(), s = a; m; s = s === a ? b : a) { log.push(m); m = await s.step(m) } return [b, a, log] }
+const meet = (key, me, peer, act, data = '', opt = {}) => run(osf.Meeting.request(key, me, peer, act, data, opt), osf.Meeting.accept(key, peer, me, [act], opt))
+{
+  const ms = [await meet(osf.newKey(), '이순신', '김좌진', '대화'), await meet(k, '이순신', '정문', '열기', '1'), await meet(k, '이순신', '정문', '열기', '2')]
+  ok(ms.every(([b, a]) => b.planets.join() === a.planets.join() && a.ready && b.ready && a.alive && b.alive) && new Set(ms.flatMap(m => m[0].planets)).size === 6, 'six planets')
+  ok(ms[1][1].act === '열기' && txt(ms[1][1].data) === '1', 'act and data')
+  const f = await ms[1][0].say('x')
+  ok(await refused(() => ms[0][1].hear(f)) && await refused(() => ms[2][1].hear(f)) && ms[0][1].alive && ms[2][1].alive && txt(await ms[1][1].hear(f)) === 'x', 'frame of another meeting')
+  const [b, a] = ms[1], spare = await b.say('again'), done = await a.finish('완료')
+  ok(!a.alive && b.alive && txt(await b.hear(done)) === '완료' && !b.alive, 'final message')
+  for (const [n2, g] of Object.entries({ hearA: () => a.hear(spare), hearB: () => b.hear(done), say: () => b.say('x'), finish: () => a.finish(), step: () => b.step(spare) }))
+    ok(await refused(async () => g()), 'gone: ' + n2)
+}
+{
+  const [, , log] = await meet(k, 'b', 'a', 'open'), door = osf.Meeting.accept(k, 'a', 'b', ['open'])
+  ok(log.length === 7, 'seven messages')
+  await door.step(log[0]); ok(await refused(() => door.step(log[2])) && !door.ready && !door.alive && await refused(() => door.step(log[2])), 'recorded meeting')
+  for (let at = 2; at < 6; at++) {                        // one encoding per value: upper case is refused in messages 3 to 6
+    const b = osf.Meeting.request(k, 'b', 'a', 'open'), a = osf.Meeting.accept(k, 'a', 'b', ['open']); let m = await b.start(), s = a
+    for (let i = 0; i < at; i++) { m = await s.step(m); s = s === a ? b : a }
+    const up = new TextEncoder().encode(new TextDecoder().decode(m).toUpperCase())
+    ok(await refused(() => s.step(up)) && !s.alive, 'upper case ' + (at + 1))
+  }
+  for (const [key, me, act] of [[osf.newKey(), 'b', 'open'], [k, 'c', 'open'], [k, 'b', 'admin']]) {
+    const a = osf.Meeting.accept(k, 'a', 'b', ['open'])
+    ok(await refused(() => run(osf.Meeting.request(key, me, 'a', act), a)) && !a.alive && !a.ready, 'wrong partner or act')
+  }
+}
+{
+  const [b, a] = await meet(k, 'b', 'a', 'x', '', { idleMs: 120 }), junk = () => globalThis.crypto.getRandomValues(new Uint8Array(60))
+  let all = true; for (let i = 0; i < 200; i++) all &&= await refused(() => a.hear(junk()))
+  ok(all && txt(await a.hear(await b.say('still here'))) === 'still here', 'garbage does not end it')
+  const late = await b.say('late'); await new Promise(r => setTimeout(r, 160))
+  ok(!a.alive && await refused(() => a.hear(late)), 'silent peer')
+  const [d, c] = await meet(k, 'b', 'a', 'x', '', { idleMs: null, activeMs: 150 }); ok(c.alive && d.alive, 'before the end of its life')
+  await new Promise(r => setTimeout(r, 180)); ok(!c.alive && !d.alive, 'end of its life')
+  b.end(); b.end(); ok(!b.alive, 'end twice')
+  for (const f of [() => osf.Meeting.request(k, 'b', 'a', ''), () => osf.Meeting.request(k, 'b', 'a', '가'.repeat(22)), () => osf.Meeting.accept(k, 'a', 'b', 'open'), () => osf.Meeting.request(k, 'b', 'a', 'x').say('early')]) { let e; try { f() } catch (x) { e = x } ok(e instanceof TypeError || e instanceof osf.OsfError, 'misuse') }
+}
+// ---- storage planet ----
+{
+  const PIECE = 1 << 20, data = new Uint8Array(2 * PIECE + 1234); for (let i = 0; i < data.length; i += 65536) crypto.getRandomValues(data.subarray(i, i + 65536))
+  const p = new osf.StoragePlanet(data.length, 3600_000, 'ET'), file = await p.pack(data), same = (x, y) => osf.toHex(x) === osf.toHex(y)
+  const visit = async (f = file, who = 'ET', key = k, pl = p) => { const v = await osf.Visitor.open(f), [b, a] = await run(v.meeting(key, who, '이순신'), pl.meeting(k, '이순신')); return async i => v.read(b, i, await pl.answer(a, await v.ask(b, i))) }
+  const read = await visit()
+  ok(same(await read(0), data.subarray(0, PIECE)) && same(await read(2), data.subarray(2 * PIECE)) && same(await read(1), data.subarray(PIECE, 2 * PIECE)), 'stored data')
+  ok(await refused(() => visit(file, 'other')) && await refused(() => visit(file, 'ET', osf.newKey())), 'only the recipient')
+  const bad = new Uint8Array(await file.arrayBuffer()); bad[100] ^= 1
+  ok(await refused(async () => (await visit(new Blob([bad])))(0)) && await refused(async () => (await visit(file.slice(0, 24 + 2 * (PIECE + 16))))(1)), 'altered or truncated')
+  ok(await refused(() => p.pack(data)) && await refused(() => new osf.StoragePlanet(3, 1000, 'ET').pack(new Uint8Array(4))) && await refused(() => osf.Visitor.open(new Blob(['x']))), 'loaded once, size, format')
+  const nowReal = Date.now; Date.now = () => nowReal() + 3600_000; ok(!p.alive && await refused(() => read(0)), 'gone after its life')
+  Date.now = nowReal; ok(!p.alive && await refused(() => read(0)), 'turning the clock back does not help')
+  ok(Math.round(new osf.StoragePlanet(1e14, 1, 'ET').radius) === 28794, 'radius')
+  const e = new osf.StoragePlanet(0, 1000, 'ET'), er = await visit(await e.pack(new Uint8Array(0)), 'ET', k, e); ok((await er(0)).length === 0, 'empty')
+}
 console.log(`${n} checks, ${fail} failed`)
 process.exit(fail ? 1 : 0)

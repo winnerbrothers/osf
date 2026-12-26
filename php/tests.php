@@ -4,7 +4,7 @@ declare(strict_types=1);
 error_reporting(E_ALL);
 set_error_handler(function ($n, $m, $f, $l) { if (error_reporting() & $n) throw new ErrorException($m, 0, $n, $f, $l); return false; });
 require __DIR__ . '/osf.php';
-use OSF\{Channel, FileStore, Key, Link, LoginClient, LoginServer, PdoStore, PlanetToken, Rejected};
+use OSF\{Channel, FileStore, Key, Link, LoginClient, LoginServer, PdoStore, PlanetToken, Rejected, Meeting};
 
 $n = 0; $fail = 0;
 function ok(bool $c, string $what): void { global $n, $fail; $n++; if (!$c) { $fail++; echo "FAIL $what\n"; } }
@@ -96,6 +96,24 @@ foreach ($stores as $name => $st) {
     try { $rs->replaceKey('없음'); ok(false, "$name replaceKey needs a user"); } catch (\InvalidArgumentException) { ok(!$rs->isEnrolled('없음'), ''); }
     $hook->before = fn() => $rs->replaceKey('김좌진');
     ok($go($k2) === null && $hook->id !== null && $st->get('sess', $hook->id) === null, "$name key replaced during a login");
+    if (extension_loaded('sodium')) {       // login with two planets made for it; every message in another request
+        $hook->before = null;
+        $ms = new LoginServer(osf_new_key(), $hook, site: 'https://bank.example');
+        $mk = $ms->enroll('안중근');
+        $meet = function (string $k, string $user = '안중근', string $at = 'https://bank.example', string $act = 'login', array $acts = ['login']) use ($ms) {
+            $b = Meeting::request($k, $user, $at, $act); $a = $ms->meet($user, $acts); $m = $b->start();
+            while (($m = $a->step($m)) !== null) { $id = $ms->hold($a); $m = $b->step($m); $a = $ms->resume($id); ok(refused(fn() => $ms->resume($id)), 'a held meeting works once'); }
+            $t = $ms->session($a); $b->hear($a->finish()); ok(!$a->alive() && !$b->alive() && $ms->session($a) === null, 'gone after the login');
+            return $t;
+        };
+        ok($ms->whoami($meet($mk)) === '안중근', "$name login by meeting");
+        foreach ([[osf_new_key()], [$mk, '없음'], [$mk, '안중근', 'https://evil.example'], [$mk, '안중근', 'https://bank.example', 'transfer']] as $i => $args) ok(refused(fn() => $meet(...$args)), "$name login by meeting refused $i");
+        foreach ([null, 'a|b', '', 'https://bank.example'] as $u) ok(refused(fn() => $ms->meet($u)), "$name bad user");
+        foreach ([null, 'x', str_repeat('0', 32)] as $i) ok(refused(fn() => $ms->resume($i)), "$name bad number");
+        ok($meet($mk, act: 'transfer', acts: ['transfer']) === null, "$name a transfer opens no session");
+        $hook->before = fn() => $ms->replaceKey('안중근');
+        ok($meet($mk) === null && refused(fn() => $meet($mk)), "$name key replaced during a login by meeting");
+    }
     ok($srv->logoutEverywhere('이순신') === 1 && $srv->whoami($tok) === null, "$name logout everywhere");
     foreach ([null, 'x', [], ['id' => 1, 'time' => 1], ['id' => 'q', 'time' => 1, 'tag' => []]] as $j) ok($srv->login($j) === null, "$name junk");
     $v = new OSF\TxVerifier($st);
@@ -115,6 +133,48 @@ if (extension_loaded('sodium')) {
     ok(refused(fn() => $b->channel->open($fr[2999])) && refused(fn() => $b->channel->open($fr[1])), 'replay refused');
     ok(refused(fn() => $a->channel->open($a->channel->seal('x'))), 'reflection refused');
     ok(refused(fn() => Link::accept($k, 'gcs', 'other')->step(Link::connect($k, 'uav', 'gcs')->hello())), 'identity');
+
+    // meetings: two planets for one act
+    $run = function (Meeting $b, Meeting $a, ?array &$log = null): array { $log = []; for ($m = $b->start(), $s = $a; $m !== null; $s = $s === $a ? $b : $a) { $log[] = $m; $m = $s->step($m); } return [$b, $a]; };
+    $meet = fn(string $key, string $me, string $peer, string $act, string $data = '', ?int $idle = 60000, int $active = 3600000) => $run(Meeting::request($key, $me, $peer, $act, $data, $idle, activeMs: $active), Meeting::accept($key, $peer, $me, [$act], $idle, activeMs: $active));
+    $ms = [$meet(osf_new_key(), '이순신', '김좌진', '대화'), $meet($k, '이순신', '정문', '열기', '1'), $meet($k, '이순신', '정문', '열기', '2')];
+    $all = [];
+    foreach ($ms as [$b, $a]) { ok($b->planets() === $a->planets() && $a->ready() && $b->ready() && $a->alive() && $b->alive(), 'meeting'); array_push($all, ...$b->planets()); }
+    ok(count(array_unique($all)) === 6, 'six planets');
+    [$b, $a] = $ms[1];
+    ok($a->act() === '열기' && $a->data() === '1', 'act and data');
+    $f = $b->say('x');
+    ok(refused(fn() => $ms[0][1]->hear($f)) && refused(fn() => $ms[2][1]->hear($f)) && $ms[0][1]->alive() && $ms[2][1]->alive() && $a->hear($f) === 'x', 'frame of another meeting');
+    $good = true;
+    for ($i = 0; $i < 200; $i++) $good = $good && refused(fn() => $a->hear(random_bytes(60)));
+    ok($good && $a->alive(), 'garbage does not end it');
+    $spare = $b->say('again'); $done = $a->finish('완료');
+    ok(!$a->alive() && $b->hear($done) === '완료' && !$b->alive(), 'final message');
+    foreach ([fn() => $a->hear($spare), fn() => $b->hear($done), fn() => $b->say('x'), fn() => $a->finish(), fn() => $b->step($spare)] as $i => $g) ok(refused($g), "gone $i");
+    $run(Meeting::request($k, 'b', 'a', 'open'), Meeting::accept($k, 'a', 'b', ['open']), $log);
+    $door = Meeting::accept($k, 'a', 'b', ['open']); $door->step($log[0]);
+    ok(count($log) === 7 && refused(fn() => $door->step($log[2])) && !$door->ready() && refused(fn() => $door->step($log[2])), 'recorded meeting');
+    for ($at = 2; $at < 6; $at++) {                       // one encoding per value: upper case is refused in messages 3 to 6
+        $b = Meeting::request($k, 'b', 'a', 'open'); $a = Meeting::accept($k, 'a', 'b', ['open']); $m = $b->start(); $s = $a;
+        for ($i = 0; $i < $at; $i++) { $m = $s->step($m); $s = $s === $a ? $b : $a; }
+        ok(strtoupper($m) !== $m && refused(fn() => $s->step(strtoupper($m))) && !$s->alive(), 'upper case ' . ($at + 1));
+    }
+    foreach ([[osf_new_key(), 'b', 'open'], [$k, 'c', 'open'], [$k, 'b', 'admin']] as $i => [$key, $me, $act]) {
+        $a = Meeting::accept($k, 'a', 'b', ['open']);
+        ok(refused(fn() => $run(Meeting::request($key, $me, 'a', $act), $a)) && !$a->alive() && !$a->ready(), "wrong partner or act $i");
+    }
+    [$b, $a] = $meet($k, 'b', 'a', 'x', '', 100); $late = $b->say('late');
+    [$d, $c] = $meet($k, 'b', 'a', 'x', '', null, 120); ok($c->alive() && $d->alive(), 'before the end of its life');
+    usleep(160_000);
+    ok(!$a->alive() && refused(fn() => $a->hear($late)), 'silent peer');
+    ok(!$c->alive() && !$d->alive(), 'end of its life');
+    // a web server handles every message in another PHP request
+    $mk = osf_new_key(); $a = Meeting::accept($k, 'a', 'b', ['x']); $b = Meeting::request($k, 'b', 'a', 'x', 'd');
+    for ($m = $b->start(), $times = 0; ($m = $a->step($m)) !== null; $times++) { $box = $a->freeze($mk); $a = Meeting::thaw($mk, $box); $m = $b->step($m); }
+    ok($times === 3 && $a->act() === 'x' && $b->hear($a->finish('ok')) === 'ok' && !$b->alive(), 'frozen between messages');
+    ok(refused(fn() => Meeting::thaw(osf_new_key(), $box)) && refused(fn() => $a->freeze($mk)), 'frozen state is encrypted');
+    foreach (['', str_repeat('가', 22), "\xff"] as $act) { try { Meeting::request($k, 'b', 'a', $act); ok(false, 'bad act name'); } catch (InvalidArgumentException) { ok(true, ''); } }
+    try { Meeting::request($k, 'b', 'a', 'x')->say('early'); ok(false, 'early'); } catch (OSF\OsfException) { ok(true, ''); }
 }
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $f) $f->isDir() ? rmdir((string) $f) : unlink((string) $f);
 rmdir($dir);

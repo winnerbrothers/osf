@@ -159,7 +159,59 @@ commit seq. Lost frames never block later ones. A sender stops after 2^32 frames
 
 Device ids are 1 to 128 characters without `|` or line breaks.
 
-## 10. What OSF does and does not protect
+## 10. Meeting — two planets for one act
+
+The registered key is permanent; the planets that do the work are not. For every act (a login, a transfer, opening a door, a
+conversation) each side makes one planet token. The two meet, the act is carried out, and both are forgotten.
+
+    messages 1-6   the link handshake of section 9
+    message 7      B → A   frame type 1:  u8(length of act) ‖ act (UTF-8, 1 to 64 bytes) ‖ data
+
+A holds a list of acts it allows. If message 7 has another type, is malformed or names an act that is not allowed, A ends the
+meeting. Otherwise both sides are ready and use these frames in either direction:
+
+| type | meaning |
+|---|---|
+| 0 | data |
+| 2 | final: data; the sender ends the meeting after sealing it, the receiver after opening it |
+
+Messages 1-7 must arrive in order; a transport that loses or reorders messages needs its own repetition for them. The frames
+after them may be lost or reordered. A frame of another type is refused. **Ending** means forgetting the channel keys and both planet tokens. A meeting ends with a
+final frame, on request of the local program, when the active time of section 9 has passed, or when no authentic frame (of any
+type) has arrived from the peer for the idle limit (default 60 s, may be switched off), counted from message 6. An
+implementation may check both limits when it is next used; until then the forgotten values can still be in memory, but nothing
+is sealed or opened with them. A handshake that fails ends the meeting at once, so one forged message can stop messages 1-6 and
+the act has to be started again. After the handshake, frames that are forged, damaged, replayed or stale are refused and do
+**not** end the meeting.
+
+The act may take one message or 30 minutes; the planets stay the same for as long as it lasts, while the state that keys each
+frame changes with time. If the final frame is lost, one side does not learn the result. An act that must not be carried out
+twice therefore needs an identifier in its data, so that a second meeting can ask for the result of the first.
+
+The registered key remains on both devices. Whoever steals it can start new meetings under that identity. Recorded earlier
+meetings stay closed (section 9).
+
+## 11. Storage planet
+
+A planet with a size and a life that carries data. The owner keeps the planet; the encrypted data may be copied anywhere.
+
+    id: 16 random bytes,  seed: 32 random bytes,  size: capacity in bytes,  life: milliseconds from creation
+    radius = (3·size / 4π)^(1/3)                                    one unit of volume per byte; for display
+    pk_i   = MAC(seed, "OSF|storage|" ‖ id ‖ u64be(i))
+    file   = "OSFSTOR\n" ‖ id ‖ c_0 ‖ c_1 ‖ ...
+    c_i    = AES-256-GCM(pk_i, iv = 0^96, piece i, aad = id ‖ u64be(i) ‖ last)
+
+Pieces are 1 MiB of plaintext; the last one is shorter or full, and empty data has one empty piece. `last` is one byte, 1 for the
+last piece. A planet is loaded once, so every `pk_i` encrypts one plaintext.
+
+To read, the recipient opens a meeting with the owner for the act `osf.storage` with the 16-byte id as data. It asks for a piece
+with a data frame `u64be(i)` and receives a data frame `pk_i`. When the life has ended the owner forgets the seed and answers with
+an empty final frame. From then on no copy of the file can be decrypted, except pieces whose keys were handed out before.
+
+The end is enforced by the owner's device and clock, not by the recipient's: the owner must be reachable while the data is read.
+A recipient who has received a key can keep it, and can keep what it has read.
+
+## 12. What OSF does and does not protect
 
 Protects (given a secret seed): forgery, modification, replay, reflection, cross-protocol reuse, key-exchange
 substitution, and — for links — later decryption after the seed leaks (ephemeral keys erased).

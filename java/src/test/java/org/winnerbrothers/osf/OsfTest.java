@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -550,6 +551,185 @@ public class OsfTest {
         refused(OsfException.class, null, () -> b.seal("x"), "closed sender");
     }
 
+    // -- meeting ---------------------------------------------------------------------------------------------------
+
+    static final String GONE = "the planets are gone";
+
+    static final class Pair {
+        final Meeting b, a;
+        final List<byte[]> log = new ArrayList<>();
+        Pair(Meeting b, Meeting a) { this.b = b; this.a = a; }
+        Pair(String k, Meeting.Options o) { this(Meeting.request(k, "이순신", "정문", "열기", new byte[0], o), Meeting.accept(k, "정문", "이순신", Set.of("열기"), o)); }
+        /** Delivers messages up to number `n` and returns that message without delivering it (null: run to the end). */
+        byte[] upTo(int n) {
+            byte[] m = b.start();
+            for (int i = 1; m != null; i++) {
+                log.add(m);
+                if (i == n) return m;
+                m = (i % 2 == 1 ? a : b).step(m);
+            }
+            return null;
+        }
+        Pair meet() { upTo(99); return this; }
+        /** One message each way. */
+        boolean talk(String text) { return Crypto.text(a.hear(b.say(text))).equals(text) && Crypto.text(b.hear(a.say(text))).equals(text); }
+    }
+
+    static Pair met(String k) { return new Pair(k, new Meeting.Options()).meet(); }
+
+    static Object field(Object o, String name) throws ReflectiveOperationException {
+        var f = o.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(o);
+    }
+
+    /** Pretends that the last valid message came earlier. */
+    static void silence(Meeting m, double ms) throws ReflectiveOperationException {
+        var f = Meeting.class.getDeclaredField("heard");
+        f.setAccessible(true);
+        f.setDouble(m, f.getDouble(m) - ms);
+    }
+
+    static void gone(Meeting m, byte[] message, String what) {
+        ok(!m.alive(), what + ": alive");
+        for (Act f : List.<Act>of(m::start, () -> m.step(message), () -> m.say("x"), () -> m.hear(message), m::finish)) rejected(GONE, f, what);
+    }
+
+    static void meeting() throws Exception {
+        String k = Osf.newKey();
+        // Every act has its own two planets; a message of another meeting is refused and does not end this one.
+        Pair one = met(k), two = met(k), other = met(Osf.newKey());
+        Set<String> all = new java.util.HashSet<>();
+        for (Pair p : List.of(one, two, other)) {
+            ok(p.b.planets().equals(p.a.planets()) && p.a.ready() && p.b.ready() && p.a.alive() && p.b.alive() && p.log.size() == 7, "meeting");
+            all.addAll(p.b.planets());
+        }
+        ok(all.size() == 6, "six planets");
+        byte[] f = one.b.say("x");
+        for (Pair p : List.of(two, other)) {
+            rejected("forged", () -> p.a.hear(f), "message of another meeting");
+            ok(p.a.alive(), "still alive");
+        }
+        ok(Crypto.text(one.a.hear(f)).equals("x"), "say and hear");
+        rejected("replay", () -> one.a.hear(f), "message twice");
+        for (int i = 0; i < 200; i++) rejected(null, () -> one.a.hear(Crypto.random(60)), "garbage");
+        byte[] altered = one.b.say("x");
+        altered[altered.length - 1] ^= 1;
+        rejected("forged", () -> one.a.hear(altered), "altered");
+        rejected("malformed", () -> one.a.hear(null), "nothing");
+        for (int type : new int[] {1, 3, 255}) {
+            byte[] odd = ((Channel) field(one.b, "channel")).seal(new byte[] {1, 'x'}, type);
+            rejected("malformed", () -> one.a.hear(odd), "frame type " + type);
+        }
+        refused(OsfException.class, "the planets have met: use say() and hear()", () -> one.a.step(one.b.say("x")), "step after the meeting");
+        ok(one.talk("still here"), "refused messages do not end it");
+        Pair slow = new Pair(k, new Meeting.Options().deltaMs(100)).meet();
+        byte[] late = slow.b.say("x");
+        Thread.sleep(200);
+        rejected("stale", () -> slow.a.hear(late), "stale");
+        ok(slow.a.alive(), "stale does not end it");
+
+        // One use; nothing is kept after the end.
+        byte[] order = Crypto.utf8("{\"amount\":500}");
+        Pair pay = new Pair(Meeting.request(k, "이순신", "은행", "송금", order), Meeting.accept(k, "은행", "이순신", List.of("조회", "송금")));
+        order[0] = 0;                                    // the caller's array may change after the call
+        ok(pay.a.act() == null && pay.a.data().length == 0 && pay.a.planets() == null && !pay.a.ready() && !pay.a.alive(), "before the meeting");
+        pay.meet();
+        ok(pay.a.act().equals("송금") && Crypto.text(pay.a.data()).equals("{\"amount\":500}"), "act and data");
+        Channel[] ch = {(Channel) field(pay.a, "channel"), (Channel) field(pay.b, "channel")};
+        List<byte[]> keys = new ArrayList<>();
+        for (Channel c : ch) for (String n : new String[] {"sendKey", "receiveKey"}) keys.add((byte[]) field(c, n));
+        List<String> planets = pay.a.planets();
+        byte[] spare = pay.b.say("again"), done = pay.a.finish("완료");
+        gone(pay.a, spare, "after finish");
+        ok(pay.b.alive() && Crypto.text(pay.b.hear(done)).equals("완료"), "final message");
+        gone(pay.b, done, "after the final message");
+        ok(pay.a.planets().equals(planets) && pay.b.planets().equals(planets), "addresses stay readable");
+        for (Channel c : ch) for (String n : new String[] {"sendKey", "receiveKey", "sendToken", "receiveToken"}) ok(field(c, n) == null, n + " forgotten");
+        for (byte[] x : keys) ok(x.length == 32 && Arrays.equals(x, new byte[32]), "key overwritten");
+        for (Meeting m : List.of(pay.a, pay.b)) ok(field(m, "link") == null && field(m, "channel") == null, "nothing kept");
+        Pair race = met(k);
+        ok(once(() -> { try { race.a.finish(); return true; } catch (OsfException.Rejected e) { return false; } }) == 1, "one final message");
+        two.a.end();
+        two.a.end();
+        gone(two.a, f, "after end");
+        Pair early = new Pair(k, new Meeting.Options());
+        early.upTo(3);
+        Link half = (Link) field(early.a, "link");
+        early.a.end();
+        gone(early.a, early.log.get(2), "ended during the handshake");
+        ok(half.hsA == null && half.hsB == null && field(half, "token1") == null, "handshake forgotten");
+
+        // Same planets for the whole act; silence and age end it.
+        Pair quiet = new Pair(k, new Meeting.Options().idleMs(300)).meet();
+        planets = quiet.b.planets();
+        for (int i = 0; i < 4; i++) {                    // longer than the limit in total
+            Thread.sleep(100);
+            ok(quiet.talk("" + i), "every message counts");
+        }
+        ok(quiet.a.planets().equals(planets) && quiet.b.planets().equals(planets), "same planets");
+        byte[] last = quiet.b.say("late");
+        Thread.sleep(350);
+        gone(quiet.a, last, "idle");
+        Pair waiting = new Pair(k, new Meeting.Options().idleMs(100));
+        byte[] seventh = waiting.upTo(7);
+        Thread.sleep(150);
+        gone(waiting.a, seventh, "idle before the act");
+        Pair usual = met(k), patient = new Pair(k, new Meeting.Options().idleMs(Double.POSITIVE_INFINITY)).meet();
+        silence(usual.a, 50_000);
+        silence(patient.a, 1e9);
+        ok(usual.a.alive() && patient.a.alive() && patient.talk("x"), "limits not reached");
+        silence(usual.a, 10_001);
+        ok(!usual.a.alive(), "60 seconds is the default");
+        Pair old = new Pair(k, new Meeting.Options().idleMs(Double.POSITIVE_INFINITY).activeMs(1000)).meet();
+        ok(old.a.alive() && old.b.alive(), "active");
+        Thread.sleep(1100);
+        gone(old.a, f, "active time over");
+        gone(old.b, f, "active time over");
+
+        // A recorded meeting is useless.
+        Meeting door = Meeting.accept(k, "정문", "이순신", Set.of("열기"));
+        door.step(one.log.get(0));                       // anybody can repeat the first message
+        rejected(null, () -> door.step(one.log.get(2)), "recorded meeting");
+        ok(!door.ready(), "not ready");
+        gone(door, one.log.get(2), "after a failed handshake");
+
+        // Wrong key, partner or act.
+        for (String[] w : new String[][] {{Osf.newKey(), "이순신", "열기", "request not authentic"}, {k, "김좌진", "열기", "wrong suite or identity"}, {k, "이순신", "관리", "act not allowed"}}) {
+            Pair p = new Pair(Meeting.request(w[0], w[1], "정문", w[2]), Meeting.accept(k, "정문", "이순신", Set.of("열기")));
+            rejected(w[3], p::meet, w[3]);
+            ok(!p.a.ready() && p.a.act() == null, "nothing accepted");
+            gone(p.a, f, w[3]);
+        }
+        // Message 7: a damaged one does not end the meeting, a malformed one from the peer does.
+        Pair hurt = new Pair(k, new Meeting.Options());
+        byte[] act = hurt.upTo(7), bad = act.clone();
+        bad[40] ^= 1;
+        rejected("forged", () -> hurt.a.step(bad), "damaged act");
+        refused(OsfException.class, "the planets have not met yet", () -> hurt.a.say("x"), "say before the act");
+        ok(hurt.a.step(act) == null && hurt.a.ready() && hurt.talk("x"), "act after a damaged one");
+        byte[] name = Crypto.utf8("열기"), tooLong = new byte[66];
+        Arrays.fill(tooLong, (byte) 'x');
+        tooLong[0] = 65;
+        byte[][] contents = {Crypto.concat(new byte[] {6}, name), {}, {0}, Crypto.concat(new byte[] {7}, name), Crypto.concat(new byte[] {-1}, name), tooLong, {2, (byte) 0xff, (byte) 0xff}};
+        for (int i = 0; i < contents.length; i++) {
+            Pair p = new Pair(k, new Meeting.Options());
+            p.upTo(7);
+            byte[] m = ((Channel) field(p.b, "channel")).seal(contents[i], i == 0 ? 0 : 1);
+            rejected("malformed", () -> p.a.step(m), "malformed act " + i);
+            ok(!p.a.ready(), "not ready");
+            gone(p.a, m, "malformed act " + i);
+        }
+
+        // Misuse.
+        for (String x : new String[] {"", repeat("가", 22), "\ud800"}) refused(IllegalArgumentException.class, null, () -> Meeting.request(k, "b", "a", x), "bad act name");
+        String longest = repeat("x", 64);
+        Pair most = new Pair(Meeting.request(k, "b", "a", longest), Meeting.accept(k, "a", "b", Set.of(longest))).meet();
+        ok(most.a.act().equals(longest), "64 bytes are fine");
+        refused(OsfException.class, "the planets have not met yet", () -> Meeting.request(k, "b", "a", "x").say("early"), "say before the meeting");
+        refused(OsfException.class, null, () -> Meeting.accept(k, "a", "b", Set.of("x")).start(), "start on the wrong side");
+    }
+
     // --------------------------------------------------------------------------------------------------------------
 
     static int run(Path vectors) throws Exception {
@@ -564,6 +744,7 @@ public class OsfTest {
         parts.put("http", OsfTest::http);
         parts.put("handshake", OsfTest::handshake);
         parts.put("channel", OsfTest::channel);
+        parts.put("meeting", OsfTest::meeting);
         ExecutorService ex = Executors.newFixedThreadPool(4);
         Map<String, Future<?>> running = new LinkedHashMap<>();
         parts.forEach((name, f) -> running.put(name, ex.submit(() -> { f.run(); return null; })));

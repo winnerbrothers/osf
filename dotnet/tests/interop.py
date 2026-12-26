@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 INTEROP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "interop")
 sys.path.insert(0, os.path.join(INTEROP, "..", "python", "src"))
 import osf.coin  # noqa: E402
+from osf.meeting import Meeting  # noqa: E402
 
 NET = [os.path.abspath(sys.argv[1])]
 PEER = {"python": [sys.executable, "peer.py"], "js": ["node", "peer.mjs"], "dotnet": NET}
@@ -35,6 +36,44 @@ def link(a, b):
     ea, eb = pa.communicate(timeout=50)[1].decode(), pb.communicate(timeout=50)[1].decode()
     same = "c" in (a, b) or ea.split()[1:] == eb.split()[1:]           # the C peer does not print the session
     assert pa.returncode == pb.returncode == 0 and ea.startswith("ok") and same, ea + eb
+
+
+
+def meeting(requester, acceptor):
+    """One act between .NET and Python: request with data, one message each way, final frame from the accepting side."""
+    k, who, door = osf.new_key(), "이순신", "정문"
+    asks = requester == "python"
+    m = Meeting.request(k, who, door, "열기", "문 3", suite="X25519") if asks else Meeting.accept(k, door, who, {"열기"}, suite="X25519")
+    p = subprocess.Popen(NET + (["admit", k, door, who] if asks else ["request", k, who, door]),
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def send(b):
+        p.stdin.write(b.hex().encode() + b"\n")
+        p.stdin.flush()
+
+    def get():
+        return bytes.fromhex(p.stdout.readline().decode())
+    try:
+        if asks:
+            send(m.start())
+        while not m.ready:
+            out = m.step(get())
+            if out is not None:
+                send(out)
+        assert (m.act, m.data.decode()) == ("열기", "문 3"), "act"
+        if asks:
+            send(m.say("두 명"))
+            assert m.hear(get()).decode() == "확인" and m.alive, "answer"
+            assert m.hear(get()).decode() == "완료", "final frame"
+        else:
+            assert m.hear(get()).decode() == "두 명", "message"
+            send(m.say("확인"))
+            send(m.finish("완료"))
+        err = p.communicate(timeout=50)[1].decode()
+        assert p.returncode == 0 and err.split() == ["ok", *m.planets, "gone"] and not m.alive, err
+    finally:
+        p.kill()
+        p.wait(10)
 
 
 def run(cmd, *args):
@@ -103,6 +142,7 @@ def fuzz(_):
 
 others = [x for x in PEER if x != "dotnet"]
 jobs = [(link, p) for o in others for p in ((o, "dotnet"), ("dotnet", o))] + [(link, ("dotnet", "dotnet"))]
+jobs += [(meeting, p) for p in (("python", "dotnet"), ("dotnet", "python"))]
 jobs += [(data, p) for o in CALL if o != "dotnet" for p in ((o, "dotnet"), ("dotnet", o))]
 jobs += [(login_client, ("python server",))] + [(login_server, (c,)) for c in CALL if c != "dotnet"] + [(transactions, ("python",))]
 if shutil.which("php"):                                   # fuzz.py needs it

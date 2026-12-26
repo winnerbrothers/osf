@@ -86,6 +86,8 @@ function rotate(string $a, string $b, int $dt): string
 /** A shared secret key. The text form `osfk_...` is the secret: store it like a password. */
 final class Key
 {
+    /** @internal Meeting::freeze() encrypts what it serializes; otherwise a key must not end up in a session file or a log */
+    public static bool $freezing = false;
     private ?array $planet = null;
 
     private function __construct(public readonly int $t0, private readonly string $seed) {}
@@ -135,7 +137,7 @@ final class Key
 
     public function stateKey(int $t): string { return $this->mac($this->state($t)); }
     public function __debugInfo(): array { return ['fingerprint' => $this->fingerprint()]; }
-    public function __serialize(): array { throw new OsfException('use $key->text()'); }
+    public function __serialize(): array { return self::$freezing ? get_object_vars($this) : throw new OsfException('use $key->text()'); }
 }
 
 /** @throws \InvalidArgumentException on fields that would make the message ambiguous */
@@ -488,6 +490,55 @@ final class LoginServer
         return $rec === null ? null : Key::parse(decrypt($this->m, $rec, 'user|' . $user));
     }
 
+    /**
+     * Our side of a meeting (spec section 10) with this user, whose browser calls Meeting.request(key, user, site, act).
+     * When it is ready(), call session() for a login, or holds() before carrying out another act.
+     * Names nobody has are refused like a wrong key. Between two requests keep it with hold() and resume().
+     * @param string[] $acts
+     */
+    public function meet(mixed $user, array $acts = ['login'], ?int $idleMs = 60000, ?int $deltaMs = null, int $activeMs = 3600000): Meeting
+    {
+        if ($this->site === '') throw new OsfException('LoginServer needs $site: it is the name of this server in a meeting');
+        if (!is_string($user) || !preg_match('/^[^|\n]{1,128}$/Du', $user) || $user === $this->site) throw new Rejected('malformed');
+        $rec = $this->store->get('user', uid($user));
+        $key = $rec === null ? Key::raw(0, $this->m->mac('dummy|' . $user)) : $this->userKey($user, $rec);
+        $m = Meeting::accept($key, $this->site, $user, $acts, $idleMs, $deltaMs ?? $this->deltaMs, $activeMs);
+        $m->note = [$user, $rec];
+        return $m;
+    }
+
+    /** Keep a meeting until the next request of the browser. Returns its number. */
+    public function hold(Meeting $m, int $ttlMs = 30000): string
+    {
+        $this->store->purge();
+        $id = bin2hex(random_bytes(16));
+        $this->store->put('meet', $id, $m->freeze($this->m), $ttlMs);
+        return $id;
+    }
+
+    /** The meeting with this number. Works once: hold() it again after the next step. */
+    public function resume(mixed $id): Meeting
+    {
+        $s = is_string($id) && preg_match('/^[0-9a-f]{32}$/D', $id) ? $this->store->take('meet', $id) : null;
+        return Meeting::thaw($this->m, $s ?? throw new Rejected('the planets are gone'));
+    }
+
+    /** The planets of this meeting have met and are alive, and the user's key has not been replaced since. */
+    public function holds(Meeting $m): bool
+    {
+        return $m->ready() && $m->alive() && $m->note[1] !== null && $this->store->get('user', uid($m->note[0])) === $m->note[1];
+    }
+
+    /** Session token for the user of a meeting with the act "login", or null. */
+    public function session(Meeting $m): ?string
+    {
+        if ($m->act() !== 'login' || !$this->holds($m)) return null;
+        $token = bin2hex(random_bytes(32));                      // only its hash is stored
+        $this->store->put('sess', uid($token), $m->note[0], $this->sessionTtlMs, uid($m->note[0]));
+        if (!$this->holds($m)) { $this->logout($token); return null; }     // key replaced or user removed meanwhile
+        return $token;
+    }
+
     /** @return array{id:string,nonce:string,time:int,proof:string} */
     public function challenge(mixed $user, mixed $clientNonce): array
     {
@@ -668,7 +719,7 @@ final class Channel
 
     /** @internal */
     public function __construct(
-        private string $tk, private string $rk, private readonly PlanetToken $tt, private readonly PlanetToken $rt,
+        private string $tk, private string $rk, private ?PlanetToken $tt, private ?PlanetToken $rt,
         private readonly float $base, private readonly float $mono, private readonly int $deltaMs, public readonly int $expires, public readonly string $session,
     ) {}
 
@@ -713,7 +764,8 @@ final class Channel
         return [ord($frame[1]), $data];
     }
 
-    public function close(): void { $this->tk = $this->rk = ''; }
+    /** Forget the keys and both planets. */
+    public function close(): void { $this->tk = $this->rk = ''; $this->tt = $this->rt = null; }
 }
 
 /** Handshake: connect()->hello(), then pass messages through step() until it returns null. */
@@ -724,6 +776,8 @@ final class Link
     private bool $dead = false;
     public ?Channel $channel = null;
     public ?float $rttMs = null;
+    /** @var array{0:string,1:string}|null addresses of the two planets once they have met */
+    public ?array $planets = null;
     private string $x, $m1, $th, $prk, $hsA, $hsB;
     private int $tb, $ta, $peerT;
     private float $mono, $peerM, $start;
@@ -904,7 +958,7 @@ final class Link
 
     private function openHs(string $k, int $n, string $hex): string
     {
-        if (strlen($hex) % 2 || !ctype_xdigit($hex)) throw new Rejected('malformed');
+        if (strlen($hex) % 2 || !preg_match('/^[0-9a-f]+$/D', $hex)) throw new Rejected('malformed');
         return gcm_open($k, str_repeat("\0", 11) . chr($n), hex2bin($hex), $this->th) ?? throw new Rejected('handshake failed');
     }
 
@@ -919,8 +973,148 @@ final class Link
         $s = substr(bin2hex($th), 0, 16);
         $this->channel = $this->ini ? new Channel($kb, $ka, $this->t2, $this->t1, $base, $now, $this->deltaMs, $exp, $s)
             : new Channel($ka, $kb, $this->t1, $this->t2, $base, $now, $this->deltaMs, $exp, $s);
+        $this->planets = [$this->t1->addr, $this->t2->addr];
         $this->prk = $this->hsA = $this->hsB = '';
+        unset($this->t1, $this->t2);                      // the channel has its own references
         $this->n = 6;
+    }
+}
+
+/**
+ * Two planets made for one act, gone when it is done (spec section 10). For long-running PHP programs, like Link.
+ *
+ *     $door = Meeting::accept($key, 'door', 'phone', ['open']);
+ *     $phone = Meeting::request($key, 'phone', 'door', 'open');
+ *     $m = $phone->start();                             // pass messages back and forth until step() returns null
+ *
+ * Ends with finish() on either side, end(), $idleMs without a valid message from the peer (null: no limit), or $activeMs.
+ * Forged or damaged messages are refused and do not end it.
+ */
+final class Meeting
+{
+    private const DATA = 0, ACT = 1, FINAL = 2;
+    /** For the program that uses it. */
+    public mixed $note = null;
+    private ?Channel $ch = null;
+    private float $heard = 0.0;
+    private bool $ready = false;
+    private ?array $planets = null;
+
+    private function __construct(private ?Link $link, private ?string $act, private string $data, private readonly ?array $allowed, private readonly ?int $idleMs) {}
+
+    public static function request(#[\SensitiveParameter] Key|string $key, string $me, string $peer, string $act, string $data = '', ?int $idleMs = 60000, int $deltaMs = 2000, int $activeMs = 3600000, ?float $maxRttMs = null): self
+    {
+        if ($act === '' || strlen($act) > 64 || !preg_match('//u', $act)) throw new \InvalidArgumentException('an act has a name of 1 to 64 bytes');
+        return new self(Link::connect($key, $me, $peer, $deltaMs, $activeMs, $maxRttMs), $act, $data, null, $idleMs);
+    }
+
+    /** @param string[] $allowed names of the acts this side carries out */
+    public static function accept(#[\SensitiveParameter] Key|string $key, string $me, string $peer, array $allowed, ?int $idleMs = 60000, int $deltaMs = 2000, int $activeMs = 3600000, ?float $maxRttMs = null): self
+    {
+        return new self(Link::accept($key, $me, $peer, $deltaMs, $activeMs, $maxRttMs), null, '', $allowed, $idleMs);
+    }
+
+    /** What is asked for; on the accepting side known when ready(). */
+    public function act(): ?string { return $this->act; }
+    public function data(): string { return $this->data; }
+    public function ready(): bool { return $this->ready; }
+    /** @return array{0:string,1:string}|null addresses of the two planets */
+    public function planets(): ?array { return $this->planets; }
+
+    public function start(): string { return $this->there()->hello(); }
+
+    /** The next message for the peer, or null when there is nothing to send; then ready() is true. */
+    public function step(string $msg): ?string
+    {
+        $link = $this->there();
+        if ($this->ready) throw new OsfException('the planets have met: use say() and hear()');
+        if ($this->ch === null) {
+            try { $out = $link->step($msg); } catch (Rejected $e) { $this->end(); throw $e; }
+            if ($link->channel !== null) {
+                [$this->ch, $this->heard, $this->planets] = [$link->channel, mono_ms(), $link->planets];
+                if ($this->allowed === null) {
+                    $out = $this->ch->seal(chr(strlen($this->act)) . $this->act . $this->data, self::ACT);
+                    $this->ready = true;
+                }
+            }
+            return $out;
+        }
+        [$type, $d] = $this->ch->openTyped($msg);
+        $len = $d === '' ? 0 : ord($d[0]);
+        $act = substr($d, 1, $len);
+        $bad = $type !== self::ACT || $len < 1 || $len > 64 || strlen($act) !== $len || !preg_match('//u', $act);
+        if ($bad || !in_array($act, $this->allowed, true)) {
+            $this->end();
+            throw new Rejected($bad ? 'malformed' : 'act not allowed');
+        }
+        [$this->act, $this->data, $this->ready, $this->heard] = [$act, substr($d, 1 + $len), true, mono_ms()];
+        return null;
+    }
+
+    public function say(string $data): string { return $this->channel()->seal($data, self::DATA); }
+
+    /** Data from the peer. After the peer's finish() the planets are gone and alive() is false. */
+    public function hear(string $msg): string
+    {
+        [$type, $d] = $this->channel()->openTyped($msg);
+        $this->heard = mono_ms();
+        if ($type !== self::DATA && $type !== self::FINAL) throw new Rejected('malformed');
+        if ($type === self::FINAL) $this->end();
+        return $d;
+    }
+
+    /** Last message of the act. This side's planets are gone at once, the peer's when the message arrives. */
+    public function finish(string $data = ''): string
+    {
+        $out = $this->channel()->seal($data, self::FINAL);
+        $this->end();
+        return $out;
+    }
+
+    /**
+     * For web sites, where PHP forgets everything between two requests: the encrypted state of this meeting. Keep it in a
+     * Store and get it back with take(), so that one state is used once. It can only be continued on the same server.
+     */
+    public function freeze(#[\SensitiveParameter] Key|string $master): string
+    {
+        $this->there();
+        Key::$freezing = true;
+        try { $s = serialize([now_ms() - mono_ms(), $this]); } finally { Key::$freezing = false; }
+        return encrypt($master, $s, 'meeting');
+    }
+
+    public static function thaw(#[\SensitiveParameter] Key|string $master, string $state): self
+    {
+        [$boot, $m] = unserialize(decrypt($master, $state, 'meeting'), ['allowed_classes' => [self::class, Link::class, Channel::class, Key::class, PlanetToken::class]]);
+        // the times inside count from the start of the machine
+        if (abs(now_ms() - mono_ms() - $boot) > 1000) throw new Rejected('this server was restarted or its clock was changed');
+        return $m;
+    }
+
+    /** Forget both planets and all keys. PHP cannot guarantee that memory is wiped. */
+    public function end(): void
+    {
+        $this->ch?->close();
+        $this->link = $this->ch = null;
+    }
+
+    public function alive(): bool
+    {
+        if ($this->ch !== null && ($this->ch->time() >= $this->ch->expires || $this->idleMs !== null && mono_ms() - $this->heard > $this->idleMs)) $this->end();
+        return $this->ch !== null;
+    }
+
+    private function there(): Link
+    {
+        if ($this->ch !== null) $this->alive();
+        return $this->link ?? throw new Rejected('the planets are gone');
+    }
+
+    private function channel(): Channel
+    {
+        if (!$this->alive() && $this->link === null) throw new Rejected('the planets are gone');
+        if (!$this->ready) throw new OsfException('the planets have not met yet');
+        return $this->ch;
     }
 }
 

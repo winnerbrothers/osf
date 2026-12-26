@@ -39,7 +39,16 @@ internal static class Readme
         for (var turn = ground; message != null; turn = turn == ground ? drone : ground) message = turn.Step(message);
         byte[] frame = drone.Channel!.Seal("battery 80%");
         Console.WriteLine(ground.Channel!.OpenText(frame));         // battery 80%
+
+        var phone = Meeting.Request(key, me: "phone", peer: "door", act: "open", data: "room 3");
+        var door = Meeting.Accept(key, me: "door", peer: "phone", allowedActs: ["open"]);
+        byte[]? next = phone.Start();
+        for (var turn = door; next != null; turn = turn == door ? phone : door) next = turn.Step(next);
+        Console.WriteLine(door.Act);                                // open
+        Console.WriteLine(door.HearText(phone.Say("two people")));  // two people
+        Console.WriteLine(phone.HearText(door.Finish("opened")));   // opened
+        Console.WriteLine(phone.Alive || door.Alive);               // False
         // end
     }
-    public const string Output = "hello|True|True|False|True|이순신|battery 80%";
+    public const string Output = "hello|True|True|False|True|이순신|battery 80%|open|two people|opened|False";
 }

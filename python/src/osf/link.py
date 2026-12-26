@@ -117,6 +117,13 @@ def _expand(prk: bytes, info: bytes) -> bytes: return _hmac(prk, info + b"\1")  
 def _sha(b: bytes) -> bytes: return hashlib.sha256(b).digest()
 
 
+def _unhex(s: str) -> bytes:
+    """Lower case only: one encoding per value, as in the other languages. bytes.fromhex would take more."""
+    if not isinstance(s, str) or not re.fullmatch(r"(?:[0-9a-f]{2})*", s):
+        raise Rejected("malformed")
+    return bytes.fromhex(s)
+
+
 class Channel:
     """Established channel. `seal` and `open` are independent directions; losing frames is harmless."""
 
@@ -173,8 +180,8 @@ class Channel:
         return frame[1], data
 
     def close(self) -> None:
-        """Forget the keys. Python cannot guarantee that memory is wiped."""
-        self._tk = self._rk = None
+        """Forget the keys and both planets. Python cannot guarantee that memory is wiped."""
+        self._tk = self._rk = self._tt = self._rt = None
 
 
 class Link:
@@ -193,6 +200,7 @@ class Link:
         self._k, self.me, self.peer, self._ini, self.suite = as_key(key), me, peer, initiator, suite
         self._delta, self._active, self._max_rtt = delta_ms, active_ms, max_rtt_ms
         self._n, self._dead, self.channel, self.rtt_ms = 0, False, None, None  # type: ignore[assignment]
+        self.planets = None                              # addresses of the two planets once they have met
 
     @classmethod
     def connect(cls, key: KeyLike, me: str, peer: str, *, suite: Optional[str] = None, delta_ms: int = 2000,
@@ -254,7 +262,7 @@ class Link:
             raise Rejected("request not authentic")
         if v != "1" or suite != self.suite or a != self.me or b != self.peer:
             raise Rejected("wrong suite or identity")
-        pkb, x = bytes.fromhex(pk), X25519PrivateKey.generate()
+        pkb, x = _unhex(pk), X25519PrivateKey.generate()
         ss, pka = x.exchange(X25519PublicKey.from_public_bytes(pkb[:32])), x.public_key().public_bytes_raw()
         if self.suite == HYBRID:
             k, ct = MLKEM768PublicKey.from_public_bytes(pkb[32:]).encapsulate()
@@ -275,7 +283,7 @@ class Link:
         rtt = (now - self._mono) * 1000
         d = json.loads(msg)
         v, _na, ta, pk = d["m"].split("|")
-        pka = bytes.fromhex(pk)
+        pka = _unhex(pk)
         ss = self._x.exchange(X25519PublicKey.from_public_bytes(pka[:32]))
         if self.suite == HYBRID:
             ss += self._kem.decapsulate(pka[32:])
@@ -358,7 +366,7 @@ class Link:
         return AESGCM(k).encrypt(n.to_bytes(12, "big"), s.encode(), self._th).hex()
 
     def _open(self, k, n, h: str) -> str:
-        return AESGCM(k).decrypt(n.to_bytes(12, "big"), bytes.fromhex(h), self._th).decode()
+        return AESGCM(k).decrypt(n.to_bytes(12, "big"), _unhex(h), self._th).decode()
 
     def _finish(self):
         th = _sha(self._th + _sha(self._t1.info().encode()) + _sha(self._t2.info().encode()))
@@ -366,7 +374,8 @@ class Link:
         a = (kb, ka, self._t2, self._t1) if self._ini else (ka, kb, self._t1, self._t2)
         now = time.monotonic()
         self.channel = Channel(*a, self._linktime(now), now, self._delta, self._active, th.hex()[:16])
-        self._prk = self._hsA = self._hsB = None
+        self.planets = (self._t1.addr, self._t2.addr)
+        self._prk = self._hsA = self._hsB = self._t1 = self._t2 = None   # the channel has its own references
         self._n = 6
 
 

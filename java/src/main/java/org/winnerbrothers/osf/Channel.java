@@ -26,7 +26,7 @@ public final class Channel implements AutoCloseable {
     public record Frame(int type, byte[] data) {}
 
     private byte[] sendKey, receiveKey;
-    private final PlanetToken sendToken, receiveToken;
+    private PlanetToken sendToken, receiveToken;
     private final double offset;                         // link time minus monotonic clock
     private final long deltaMs, expires;
     private final String session;
@@ -95,10 +95,11 @@ public final class Channel implements AutoCloseable {
         return new Frame(f[1] & 255, data);
     }
 
-    /** Forgets the keys. Java cannot guarantee that no copy remains in memory. */
+    /** Forgets the keys and both planets. Java cannot guarantee that no copy remains in memory. */
     @Override public synchronized void close() {
         if (sendKey != null) Arrays.fill(sendKey, (byte) 0);
         if (receiveKey != null) Arrays.fill(receiveKey, (byte) 0);
         sendKey = receiveKey = null;
+        sendToken = receiveToken = null;
     }
 }

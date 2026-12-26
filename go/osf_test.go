@@ -132,10 +132,11 @@ func TestSecretsAreNotPrinted(t *testing.T) {
 	half, _ := ConnectLink(k, "b", "a")
 	half.Hello()
 	_, waiting, _ := run2(t, k, SuiteX25519, 3)
-	secrets := [][]byte{k.s().seed, a.tx().key, a.rx().key, waiting.s().prk, waiting.s().hsB, half.s().x.Bytes()}
+	mb, _ := meet(t, k, "b", "a", "x", "", nil)
+	secrets := [][]byte{mb.ch.tx().key, mb.ch.rx().key, k.s().seed, a.tx().key, a.rx().key, waiting.s().prk, waiting.s().hsB, half.s().x.Bytes()}
 	var sb strings.Builder
 	for _, v := range []any{k, *k, []*Key{k}, map[string]Key{"k": *k}, struct{ K *Key }{k}, struct{ k Key }{*k}, struct{ k *Key }{k},
-		a, b, half, waiting, NewLoginServer(k, nil), NewLoginClient("이순신", k)} {
+		a, b, half, waiting, mb, NewLoginServer(k, nil), NewLoginClient("이순신", k)} {
 		for _, f := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%08b", "%o", "%c", "%U"} {
 			fmt.Fprintf(&sb, f+"\n", v)
 		}

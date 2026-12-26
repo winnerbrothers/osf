@@ -87,10 +87,10 @@ public sealed class Channel
     private const int Window = 1024;
     private const long MaxFrames = 1L << 32;
     private readonly object _sending = new(), _receiving = new();
-    private readonly PlanetToken _tt, _rt;
     private readonly double _base, _mono = Bits.Mono();
     private readonly HashSet<long> _seen = [];
     private byte[]? _tk, _rk;
+    private PlanetToken? _tt, _rt;
     private long _seq, _hi = -1;
 
     internal Channel(byte[] tk, byte[] rk, PlanetToken tt, PlanetToken rt, long start, long deltaMs, long expires, string session)
@@ -129,7 +129,7 @@ public sealed class Channel
         {
             var t = Time();
             if (_tk == null || t >= Expires || _seq >= MaxFrames) throw new OsfError("channel expired: make a new link");
-            return Frame(_tk, _tt, type, _seq++, t, data);
+            return Frame(_tk, _tt!, type, _seq++, t, data);
         }
     }
     public byte[] Seal(string data, byte type = 0) => Seal(Bits.Utf8(data), type);
@@ -151,7 +151,7 @@ public sealed class Channel
             if (rawTime > (ulong)Bits.MaxTime || Math.Abs(now - (long)rawTime) > DeltaMs) throw new Rejected("stale");
             if (rawSeq >= (ulong)MaxFrames || (long)rawSeq <= _hi - Window || _seen.Contains((long)rawSeq)) throw new Rejected("replay");
             long seq = (long)rawSeq, t = (long)rawTime;
-            var data = Bits.Unseal(FrameKey(_rk, _rt, head, t), Iv(seq), frame[18..], head, "forged");
+            var data = Bits.Unseal(FrameKey(_rk, _rt!, head, t), Iv(seq), frame[18..], head, "forged");
             _seen.Add(seq);                                                  // state changes only after authentication
             if (seq > _hi)
             {
@@ -162,11 +162,11 @@ public sealed class Channel
         }
     }
 
-    /// <summary>Forget the keys.</summary>
+    /// <summary>Forget the keys and both planets.</summary>
     public void Close()
     {
-        lock (_sending) { if (_tk != null) CryptographicOperations.ZeroMemory(_tk); _tk = null; }
-        lock (_receiving) { if (_rk != null) CryptographicOperations.ZeroMemory(_rk); _rk = null; }
+        lock (_sending) { if (_tk != null) CryptographicOperations.ZeroMemory(_tk); (_tk, _tt) = (null, null); }
+        lock (_receiving) { if (_rk != null) CryptographicOperations.ZeroMemory(_rk); (_rk, _rt) = (null, null); }
     }
 }
 
@@ -225,6 +225,8 @@ public sealed class Link
 
     /// <summary>Set when the handshake has finished.</summary>
     public Channel? Channel { get; private set; }
+    /// <summary>Addresses of both planet tokens; set together with <see cref="Channel"/>.</summary>
+    internal (string, string)? Planets { get; private set; }
     /// <summary>Shortest round trip seen in the handshake.</summary>
     public double? RttMs { get; private set; }
 
@@ -272,6 +274,8 @@ public sealed class Link
             }
         }
     }
+    /// <summary>Give up a handshake that is under way. An established channel is not affected.</summary>
+    internal void Forget() { lock (_gate) Fail(); }
     private void Fail() { _dead = true; _s.Wipe(); _s = new(); }
 
     private byte[]? On1(string msg, double arrived)
@@ -398,6 +402,7 @@ public sealed class Link
         byte[] ka = Expand("osf ch a>b", th), kb = Expand("osf ch b>a", th);
         var expires = Math.Min(t1.T1, t2.T1) + _activeMs;
         var id = Bits.Hex(th)[..16];
+        Planets = (t1.Addr, t2.Addr);
         Channel = _ini ? new Channel(kb, ka, t2, t1, LinkTime(), _deltaMs, expires, id)
             : new Channel(ka, kb, t1, t2, LinkTime(), _deltaMs, expires, id);
         _s.Wipe();

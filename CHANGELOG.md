@@ -1,5 +1,16 @@
 # Changelog
 
+## main, not yet in a package
+
+Existing formats and functions are unchanged.
+
+- `Meeting` (Python, PHP, JavaScript, Java, .NET, Go): two planets made for one act and destroyed when it is done. Specification,
+  section 10.
+- `StoragePlanet`, `Visitor`, `Space` (Python, JavaScript): data with a limited life and a set capacity. Section 11.
+- `LoginServer.meet`, `holds`, `session` (Python, PHP, JavaScript): login and other acts of a user as meetings. The example sites use
+  them.
+- `Channel.close` now also forgets both planets, and a `Link` does not keep them after the handshake.
+
 ## 0.3.2
 
 Tags and data formats are those of 0.3.1.
