@@ -139,6 +139,10 @@ async Task Login()
     Ok(session != null && await srv.WhoamiAsync(session) == "이순신", "one of twenty equal answers logs in");
     Ok(await srv.LoginAsync(a) == null, "replayed answer");
     Ok(await Throws<AlreadyEnrolled>(() => srv.EnrollAsync("이순신")), "takeover");
+    var named = new LoginServer(Key.Parse(Osf.NewKey()), site: "https://example.com");
+    foreach (var bad in new[] { null!, "", "a|b", "a\nb", new string('x', 129), "\ud800", "\udc00a", "https://example.com" })
+        Ok(await Throws<ArgumentException>(() => named.EnrollAsync(bad)), "a name that could not log in");
+    Ok(await named.EnrollAsync(string.Concat(Enumerable.Repeat("\U0001F511", 128))) != null, "128 characters");
     Ok(await srv.IsEnrolledAsync("이순신") && !await srv.IsEnrolledAsync("김좌진"), "enrolled");
 
     foreach (var change in new Func<LoginAnswer, LoginAnswer?>[] { _ => null, x => x with { Id = null! }, x => x with { Id = "q" }, x => x with { Tag = null! },

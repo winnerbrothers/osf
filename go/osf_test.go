@@ -368,7 +368,12 @@ func TestLogin(t *testing.T) {
 	check(t, err == nil, "256 characters: %v", err)
 	_, err = srv.Enroll("이순신")
 	check(t, errors.Is(err, ErrAlreadyEnrolled), "takeover: %v", err)
-	check(t, Reason(srv.EnrollKey("", key)) == "malformed", "empty user")
+	named := NewLoginServer(NewKey(), nil)
+	named.Site = "https://example.com"
+	for _, bad := range []string{"", "a|b", "a\nb", strings.Repeat("x", 129), "\xff", named.Site} {
+		check(t, Reason(named.EnrollKey(bad, key)) == "malformed", "enrolled a name that could not log in: %q", bad)
+	}
+	check(t, named.EnrollKey(strings.Repeat("가", 128), key) == nil, "128 characters")
 
 	second := must(srv.Login(fresh()))
 	check(t, must(srv.Logout(session)) && !must(srv.Logout(session)) && !must(srv.Logout("x")), "logout")

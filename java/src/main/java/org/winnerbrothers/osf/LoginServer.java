@@ -67,8 +67,10 @@ public final class LoginServer {
     /** Creates a user. Returns the key; deliver it once over HTTPS. */
     public String enroll(String user) { return enroll(user, Osf.newKey()); }
 
-    /** @throws AlreadyEnrolled if the name is taken */
+    /** @throws AlreadyEnrolled if the name is taken
+     *  @throws IllegalArgumentException unless the name has 1 to 128 characters without '|' and line breaks and differs from the site */
     public String enroll(String user, String key) {
+        if (user == null || !Link.ID.matcher(user).matches() || user.equals(site)) throw new IllegalArgumentException("a user name has 1 to 128 characters without '|' and line breaks");
         Key.parse(key);
         String box = master.encrypt(Crypto.utf8(key), "user|" + user);
         if (!store.add("user", shaHex(user), box, Store.NEVER, "")) throw new AlreadyEnrolled(user);

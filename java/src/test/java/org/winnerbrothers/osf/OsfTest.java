@@ -274,6 +274,9 @@ public class OsfTest {
         String tok = tokens.get(0);
         ok(user.equals(srv.whoami(tok)) && srv.whoami(null) == null && srv.whoami(repeat("0", 64)) == null && srv.whoami(tok + "\n") == null, "whoami");
         refused(OsfException.AlreadyEnrolled.class, user, () -> srv.enroll(user), "takeover");
+        LoginServer at = srv.withSite("https://example.com");
+        for (String bad : new String[] {null, "", "a|b", "a\nb", repeat("x", 129), "\ud800", "https://example.com"}) refused(IllegalArgumentException.class, null, () -> at.enroll(bad), "a name that could not log in");
+        at.enroll(repeat("가", 128));
         refused(OsfException.class, "call start() first", () -> c.answer(ch), "answer twice");
 
         LoginServer evil = new LoginServer(Osf.newKey());

@@ -58,8 +58,8 @@ def _is_name(s, site: str) -> bool:
         return False
 
 
-def _is_nonce(s) -> bool:
-    return isinstance(s, str) and len(s) == 64 and all(c in "0123456789abcdef" for c in s)
+def _is_nonce(s, size: int = 64) -> bool:
+    return isinstance(s, str) and len(s) == size and all(c in "0123456789abcdef" for c in s)
 
 
 class LoginServer:
@@ -158,7 +158,7 @@ class LoginServer:
             id_, t, tg = answer["id"], answer["time"], answer["tag"]
         except (KeyError, TypeError):
             return None
-        if not isinstance(id_, str) or type(t) is not int:
+        if not _is_nonce(id_, 32) or type(t) is not int:
             return None
         rec = self.store.take("chal", id_)               # single use, consumed even on failure
         if rec is None:
@@ -212,7 +212,7 @@ class LoginClient:
             id_, ts, sn, proof = hello["id"], hello["time"], hello["nonce"], hello["proof"]
         except (KeyError, TypeError):
             raise ServerNotAuthentic("malformed server answer") from None
-        if not isinstance(id_, str) or type(ts) is not int or not _is_nonce(sn):
+        if not isinstance(id_, str) or not id_.isascii() or type(ts) is not int or not _is_nonce(sn):
             raise ServerNotAuthentic("malformed server answer")
         u = _uid(self.user)
         if not verify_tag(self._k, ts, sn, proof, "login-s", f"{u}|{id_}|{cn}|{self.site}"):

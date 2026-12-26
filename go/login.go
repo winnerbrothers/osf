@@ -303,10 +303,10 @@ func (s *LoginServer) Enroll(user string) (*Key, error) {
 	return k, nil
 }
 
-// EnrollKey creates a user who already has a key. An existing user gives ErrAlreadyEnrolled, an empty name or one
-// longer than 256 characters a [Rejected] error.
+// EnrollKey creates a user who already has a key. An existing user gives ErrAlreadyEnrolled. A name has 1 to 128
+// characters without "|" and line breaks and differs from Site; any other gives a [Rejected] error.
 func (s *LoginServer) EnrollKey(user string, key *Key) error {
-	if !validUser(user) {
+	if !validUser(user) || utf8.RuneCountInString(user) > 128 || strings.ContainsAny(user, "|\n") || user == s.Site {
 		return errMalformed
 	}
 	ok, err := s.store.Add("user", shaHex(user), EncryptAAD(s.master, []byte(key.Text()), "user|"+user), 0, "")

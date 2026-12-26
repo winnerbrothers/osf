@@ -47,7 +47,7 @@ import org.winnerbrothers.osf.OsfException.Rejected;
  */
 public final class Link {
     private static final double HANDSHAKE_MS = 30_000;
-    private static final Pattern ID = Pattern.compile("[^|\n]{1,128}");
+    static final Pattern ID = Pattern.compile("[^|\n]{1,128}");
     /** Standard encoding of an X25519 public key without its last 32 bytes, which are the key itself (RFC 8410). */
     private static final byte[] X509 = Crypto.unhex("302a300506032b656e032100");
 

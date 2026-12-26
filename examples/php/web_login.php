@@ -51,6 +51,8 @@ try {
     }
 } catch (OSF\AlreadyEnrolled) {
     reply(409, ['error' => '이미 있는 아이디입니다']);
+} catch (InvalidArgumentException) {                           // a name with "|" or a line break, or longer than 128 characters
+    reply(400, ['error' => '사용할 수 없는 아이디입니다']);
 } catch (OSF\Rejected) {
     reply($path === '/meet' ? 401 : 400, ['error' => $path === '/meet' ? '로그인이 거부되었습니다' : 'bad request']);
 }

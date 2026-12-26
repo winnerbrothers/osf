@@ -174,8 +174,13 @@ class TestLogin(unittest.TestCase):
         with self.assertRaises(osf.ServerNotAuthentic):
             self._login(user="nobody")
         self.assertEqual(set(self.srv.challenge("nobody", "0" * 64)), set(self.srv.challenge("이순신", "0" * 64)))
-        for junk in ({}, None, {"id": 1, "time": 2, "tag": 3}, {"id": "x", "time": True, "tag": ""}):
+        for junk in ({}, None, {"id": 1, "time": 2, "tag": 3}, {"id": "x", "time": True, "tag": ""},
+                     {"id": "\ud800", "time": 2, "tag": "0" * 64}):
             self.assertIsNone(self.srv.login(junk))
+        c = osf.LoginClient("이순신", osf.new_key())
+        m = c.start()
+        with self.assertRaises(osf.ServerNotAuthentic):
+            c.answer({**self.srv.challenge(m["user"], m["nonce"]), "id": "\ud800"})
 
     def test_late_answer(self):
         srv = osf.LoginServer(self.master, delta_ms=100)

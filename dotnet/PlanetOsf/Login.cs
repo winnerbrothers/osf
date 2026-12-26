@@ -153,13 +153,23 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
     private readonly IStore _store = store ?? new MemoryStore();
 
     /// <summary>Create a user. Returns the key text; deliver it once over HTTPS.</summary>
+    /// <exception cref="ArgumentException">unless the name has 1 to 128 characters without '|' and line breaks and differs from the site</exception>
     public async Task<string> EnrollAsync(string user, string? keyText = null)
     {
+        if (!IsName(user)) throw new ArgumentException("a user name has 1 to 128 characters without '|' and line breaks", nameof(user));
         keyText ??= Osf.NewKey();
         Key.Parse(keyText);
         if (!await _store.AddAsync("user", Bits.ShaHex(user), Osf.Encrypt(_m, keyText, "user|" + user)).ConfigureAwait(false))
             throw new AlreadyEnrolled(user);
         return keyText;
+    }
+    private bool IsName(string? s)
+    {
+        if (string.IsNullOrEmpty(s) || s == site || s.AsSpan().IndexOfAny('|', '\n') >= 0) return false;
+        int n = 0;
+        for (int i = 0; i < s.Length; i++, n++)                        // characters, not UTF-16 units; no lone surrogates
+            if (char.IsSurrogate(s[i]) && !(i + 1 < s.Length && char.IsSurrogatePair(s[i], s[++i]))) return false;
+        return n <= 128;
     }
     public async Task<bool> IsEnrolledAsync(string user) => await _store.GetAsync("user", Bits.ShaHex(user)).ConfigureAwait(false) != null;
     /// <summary>Give an existing user a new key in one step and end all sessions. Returns the new key text.
