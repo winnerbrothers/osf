@@ -53,8 +53,8 @@ public final class Link {
 
     /** Settings; every one has a default. */
     public static final class Options {
-        private long deltaMs = 2000, activeMs = 3600_000;
-        private double maxRttMs = Double.POSITIVE_INFINITY;
+        long deltaMs = 2000, activeMs = 3600_000;
+        double maxRttMs = Double.POSITIVE_INFINITY;
 
         /** Oldest frame accepted. Default 2000. */
         public Options deltaMs(long v) { deltaMs = v; return this; }
@@ -106,7 +106,8 @@ public final class Link {
 
     /** The device that waits for a connection. */
     public static Link accept(String key, String me, String peer) { return accept(key, me, peer, new Options()); }
-    public static Link accept(String key, String me, String peer, Options options) { return new Link(Key.parse(key), me, peer, false, options); }
+    public static Link accept(String key, String me, String peer, Options options) { return accept(Key.parse(key), me, peer, options); }
+    static Link accept(Key key, String me, String peer, Options options) { return new Link(key, me, peer, false, options); }
 
     /** The channel, or null while the handshake is not finished. */
     public synchronized Channel channel() { return channel; }

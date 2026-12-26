@@ -21,6 +21,7 @@ using System.Text.Json.Nodes;
 using PlanetOsf;
 
 Console.OutputEncoding = new UTF8Encoding(false);
+if (args is ["login", ..]) return await LoginPeer(args);
 if (args.Length == 4) return args[0] is "request" or "admit" ? MeetingPeer(args) : Peer(args);
 if (args.Length == 1) { Console.Write(args[0].StartsWith('[') ? Call(args[0]) : Fuzz(args[0])); return 0; }
 
@@ -34,7 +35,7 @@ string key = Osf.NewKey(), other = Osf.NewKey();
 const string Altered = "wrong key or altered data";
 
 var parts = new (string Name, Func<Task> Run)[] { ("known answers", Kat), ("data", Data), ("login", Login), ("transactions", Tx),
-    ("link", Handshake), ("channel", Frames), ("meeting", Meetings), ("readme", ReadmeSame) };
+    ("link", Handshake), ("channel", Frames), ("meeting", Meetings), ("login by meeting", LoginByMeeting), ("readme", ReadmeSame) };
 await Task.WhenAll(parts.Select(p => Task.Run(async () =>
 {
     try { await p.Run(); } catch (Exception e) { Ok(false, $"{p.Name}: {e}"); }
@@ -359,6 +360,49 @@ async Task Frames()
     Meet(Meeting.Request(key, who, at, act, data, idleMs, deltaMs, activeMs), Meeting.Accept(key, at, who, [act], idleMs, deltaMs, activeMs));
 static object? Field(object o, string name) => o.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(o);
 
+async Task LoginByMeeting()
+{
+    const string site = "https://bank.example";
+    var hook = new HookStore();
+    var s = new LoginServer(Osf.NewKey(), hook, site: site);
+    string user = "이순신", longest = string.Concat(Enumerable.Repeat("가", 128)), k = await s.EnrollAsync(user), kl = await s.EnrollAsync(longest);
+    // one whole act; the session it gives, or null
+    async Task<string?> Act(string? withKey = null, string who = "이순신", string at = site, string act = "login", string[]? acts = null)
+    {
+        var (b, a) = Meet(Meeting.Request(withKey ?? k, who, at, act), await s.MeetAsync(who, acts));
+        Ok(await s.HoldsAsync(a), "holds");
+        var t = await s.SessionAsync(a);
+        b.Hear(a.Finish());
+        Ok(!a.Alive && !b.Alive && !await s.HoldsAsync(a) && await s.SessionAsync(a) == null, "nothing after the end");
+        return t;
+    }
+    async Task<string?> Why(Func<Task> f) { try { await f(); return null; } catch (Rejected e) { return e.Reason; } }
+    Ok(await s.WhoamiAsync(await Act()) == user, "login by meeting");
+    Ok(await s.WhoamiAsync(await Act(kl, longest)) == longest, "longest name");
+    Ok(await Act(act: "transfer", acts: ["login", "transfer"]) == null, "another act gives no session");
+    Ok(await Why(() => Act(Osf.NewKey())) == "request not authentic" && await Why(() => Act(who: "김좌진")) == "request not authentic", "wrong key and unknown user look the same");
+    Ok(await Why(() => Act(at: "https://evil.example")) == "wrong suite or identity", "made for another site");
+    Ok(await Why(() => Act(act: "transfer")) == "act not allowed", "act not allowed");
+    foreach (var bad in new[] { null, "", "a|b", "a\nb", new string('x', 129), "\ud800", site }) Ok(await Why(() => s.MeetAsync(bad)) == "malformed", "name " + bad);
+    Ok(await Throws<OsfError>(() => new LoginServer(Osf.NewKey()).MeetAsync(user)), "server without a site");
+    var plain = Both().A;
+    var early = await s.MeetAsync(user);
+    foreach (var m in new[] { plain, early }) Ok(!await s.HoldsAsync(m) && await s.SessionAsync(m) == null, "not a meeting of this server, or not met yet");
+
+    // an act begun with the old key must not be carried out after the key was replaced or the user removed
+    var old = Meet(Meeting.Request(k, user, site, "transfer"), await s.MeetAsync(user, ["transfer"])).A;
+    Ok(await s.HoldsAsync(old), "holds before the key is replaced");
+    k = await s.ReplaceKeyAsync(user);
+    Ok(!await s.HoldsAsync(old) && old.Alive, "does not hold with the old key");
+    hook.Before = () => s.ReplaceKeyAsync(user);
+    Ok(await Act() == null && hook.Id != null && await hook.GetAsync("sess", hook.Id) == null, "key replaced while the session is stored");
+    hook.Before = null;
+    k = await s.ReplaceKeyAsync(user);
+    var gone = Meet(Meeting.Request(k, user, site, "login"), await s.MeetAsync(user)).A;
+    await s.RemoveAsync(user);
+    Ok(!await s.HoldsAsync(gone) && await s.SessionAsync(gone) == null, "removed user");
+}
+
 Task Meetings()
 {
     const string gone = "the planets are gone", early = "the planets have not met yet";
@@ -505,6 +549,20 @@ static int Peer(string[] a)
     while (l.Channel == null) if (l.Step(In()) is { } m) Out(m);
     for (var i = 0; i < 5; i++) { Out(l.Channel.Seal($"{a[2]}:{i}")); if (l.Channel.OpenText(In()) != $"{a[3]}:{i}") return 1; }
     Console.Error.Write("ok " + l.Channel.Session + "\n");
+    return 0;
+}
+
+/// `login key user site`: the server's side of a login by meeting; the last frame carries the session.
+static async Task<int> LoginPeer(string[] a)
+{
+    var srv = new LoginServer(Osf.NewKey(), site: a[3]);
+    await srv.EnrollAsync(a[2], a[1]);
+    var m = await srv.MeetAsync(a[2]);
+    void Out(byte[] b) { Console.Out.Write(Hex(b) + "\n"); Console.Out.Flush(); }
+    while (!m.Ready) if (m.Step(UnHex(Console.ReadLine()!.Trim())) is { } r) Out(r);
+    var session = await srv.SessionAsync(m);
+    if (await srv.WhoamiAsync(session) != a[2]) return 1;
+    Out(m.Finish(session!));
     return 0;
 }
 

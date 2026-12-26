@@ -59,6 +59,23 @@ Between two machines send `toJson()` of each message and read it with `fromJson(
 `client.login(challengeUrl, loginUrl)`. Users are kept in memory; to keep them in a database implement `Store` and pass it
 to `LoginServer`.
 
+### Two new planets for every login
+
+`meet` gives the server's side of a [meeting](#meeting): both sides make a planet for this one login and forget it afterwards. The
+login above needs two round trips less and uses the registered planet.
+
+```java
+Meeting ask = Meeting.request(userKey, "이순신", "https://example.com", "login");   // on the user's device
+Meeting answer = server.meet("이순신");                      // on the server
+byte[] step = ask.start();                                  // each message is one HTTP request or answer
+for (Meeting to = answer; step != null; to = to == answer ? ask : answer) step = to.step(step);
+String session2 = server.session(answer);                   // null if refused
+ask.hear(answer.finish());                                  // both planets are gone
+```
+
+For another act, for example a payment, use `server.meet(user, Set.of("transfer"))` and **check `server.holds(meeting)` in the same
+transaction that carries the act out.** It is false when the user's key was replaced or the user removed in the meantime.
+
 ## Device link
 
 ```java

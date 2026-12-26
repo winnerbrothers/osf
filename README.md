@@ -63,7 +63,7 @@ turned on by the next attempt and is destroyed when the act ends.
 | | Python | PHP | JavaScript | Java | .NET | Go | Rust | C |
 |---|---|---|---|---|---|---|---|---|
 | Meeting | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Login server: two planets per login | ✓ | ✓ | ✓ | – | – | – | – | – |
+| Login server: two planets per login | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
 | Storage planet | ✓ | – | ✓ | – | – | – | – | – |
 | Login server and client: registered planet | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
 | Device link, X25519 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |

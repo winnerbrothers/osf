@@ -127,6 +127,31 @@ def login_server(client):
         p.wait(10)
 
 
+def by_meeting(client, server):
+    """Login by meeting: the client in Python, the server here. A wrong key must fail."""
+    k, user, site = osf.new_key(), "이순신", "https://example.com"
+    for good in (True, False):
+        m = osf.Meeting.request(k if good else osf.new_key(), user, site, "login", suite="X25519")
+        p = subprocess.Popen(NET + ["login", k, user, site], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out, answered = m.start(), 0
+        try:
+            while not m.ready:
+                p.stdin.write(out.hex().encode() + b"\n")
+                p.stdin.flush()
+                line = p.stdout.readline()
+                if not line:
+                    break
+                out, answered = m.step(bytes.fromhex(line.decode())), answered + 1
+            if good:
+                p.stdin.write(out.hex().encode() + b"\n")
+                p.stdin.flush()
+                assert len(m.hear(bytes.fromhex(p.stdout.readline().decode()))) == 64 and not m.alive, "no session"
+            assert m.ready == good and (good or not answered), "wrong key"
+        finally:
+            p.kill()
+            p.wait(10)
+
+
 def transactions(_):
     for tx in ({"to": "김좌진", "amount": 5}, {"😀": 1, "\uffee": 2, "b": [None, True, -7, {"é": "a/b\"\\\n\x01\x7f\u2028"}]}, []):
         assert run(NET, "canonical", tx) == osf.coin.canonical_tx(tx), tx
@@ -142,6 +167,7 @@ def fuzz(_):
 
 others = [x for x in PEER if x != "dotnet"]
 jobs = [(link, p) for o in others for p in ((o, "dotnet"), ("dotnet", o))] + [(link, ("dotnet", "dotnet"))]
+jobs += [(by_meeting, ("python", "dotnet"))]
 jobs += [(meeting, p) for p in (("python", "dotnet"), ("dotnet", "python"))]
 jobs += [(data, p) for o in CALL if o != "dotnet" for p in ((o, "dotnet"), ("dotnet", o))]
 jobs += [(login_client, ("python server",))] + [(login_server, (c,)) for c in CALL if c != "dotnet"] + [(transactions, ("python",))]

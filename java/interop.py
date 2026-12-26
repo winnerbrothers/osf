@@ -100,6 +100,31 @@ def login(client, server):
         p.wait(20)
 
 
+def by_meeting(client, server):
+    """Login by meeting: the client in Python, the server here. A wrong key must fail."""
+    k, user, site = osf.new_key(), "이순신", "https://example.com"
+    for good in (True, False):
+        m = osf.Meeting.request(k if good else osf.new_key(), user, site, "login", suite="X25519")
+        p = subprocess.Popen(JAVA + ["login", k, user, site], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out, answered = m.start(), 0
+        try:
+            while not m.ready:
+                p.stdin.write(out.hex().encode() + b"\n")
+                p.stdin.flush()
+                line = p.stdout.readline()
+                if not line:
+                    break
+                out, answered = m.step(bytes.fromhex(line.decode())), answered + 1
+            if good:
+                p.stdin.write(out.hex().encode() + b"\n")
+                p.stdin.flush()
+                assert len(m.hear(bytes.fromhex(p.stdout.readline().decode()))) == 64 and not m.alive, "no session"
+            assert m.ready == good and (good or not answered), "wrong key"
+        finally:
+            p.kill()
+            p.wait(10)
+
+
 def fuzz(*_):
     """interop/fuzz.py runs one extra program given in OSF_RUST_FUZZ; here that program is Java."""
     if "js" not in PEER or "php" not in PEER:
@@ -125,6 +150,7 @@ for x in CALL:
         jobs += [(f, *p) for p in dict.fromkeys([("java", x), (x, "java")])]
     jobs.append((login, x, "java"))
 jobs.append((login, "java", "python"))
+jobs.append((by_meeting, "python", "java"))
 
 
 def run(job):

@@ -94,6 +94,33 @@ func ExampleMeeting() {
 	// which floor? 2 false false
 }
 
+func ExampleLoginServer_Meet() {
+	server := osf.NewLoginServer(osf.NewKey(), nil)
+	server.Site = "https://example.com" // the address users type
+	key, _ := server.Enroll("이순신")
+
+	ask, _ := osf.RequestMeeting(key, "이순신", "https://example.com", "login", nil) // on the user's device
+	ask.Suite = osf.SuiteX25519
+	answer, _ := server.Meet("이순신", "login") // on the server, with the acts it allows
+
+	msg, err := ask.Start() // each message is one HTTP request or answer
+	for to, from := answer, ask; msg != nil && err == nil; to, from = from, to {
+		msg, err = to.Step(msg)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	session, err := server.Session(answer) // an error if refused
+	if err != nil {
+		log.Fatal(err)
+	}
+	last, _ := answer.Finish(nil) // both planets are gone
+	_, err = ask.Hear(last)
+	user, _ := server.WhoAmI(session)
+	fmt.Println(user, err, ask.Alive(), answer.Alive())
+	// Output: 이순신 <nil> false false
+}
+
 func ExampleTxVerifier() {
 	key := osf.NewKey()
 	tx := map[string]any{"to": "김좌진", "amount": 500} // whole numbers or text, no fractions

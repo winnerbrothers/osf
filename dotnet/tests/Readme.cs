@@ -33,6 +33,14 @@ internal static class Readme
         string? session = await server.LoginAsync(client.Answer(challenge));      // null if refused
         Console.WriteLine(await server.WhoamiAsync(session));       // 이순신
 
+        var ask = Meeting.Request(userKey, me: "이순신", peer: "https://example.com", act: "login");   // on the user's device
+        var answer = await server.MeetAsync("이순신");              // on the server
+        byte[]? step = ask.Start();                                 // each message is one HTTP request or answer
+        for (var turn = answer; step != null; turn = turn == answer ? ask : answer) step = turn.Step(step);
+        string? ticket = await server.SessionAsync(answer);         // null if refused
+        ask.Hear(answer.Finish());                                  // both planets are gone
+        Console.WriteLine(await server.WhoamiAsync(ticket));        // 이순신
+
         var drone = Link.Connect(key, me: "drone-1", peer: "base");
         var ground = Link.Accept(key, me: "base", peer: "drone-1");
         byte[]? message = drone.Hello();
@@ -50,5 +58,5 @@ internal static class Readme
         Console.WriteLine(phone.Alive || door.Alive);               // False
         // end
     }
-    public const string Output = "hello|True|True|False|True|이순신|battery 80%|open|two people|opened|False";
+    public const string Output = "hello|True|True|False|True|이순신|이순신|battery 80%|open|two people|opened|False";
 }

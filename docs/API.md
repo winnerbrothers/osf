@@ -184,7 +184,10 @@ else, remember the user's own number when the meeting begins and compare that to
 The last answer can be lost. Give an act that must not happen twice (a payment) a number in its data, record the result under this
 number together with the booking, and answer a repetition with the recorded result.
 
-Each message is one HTTP request, so the server keeps the meeting between them: a dictionary in a Python or Node.js process,
+In Java `server.meet(user)`, in .NET `server.MeetAsync(user)` (package PlanetOsf.Link), in Go `server.Meet(user, "login")`, each with
+`holds` and `session`: see their own pages.
+
+Each message is one HTTP request, so the server keeps the meeting between them: a dictionary in a process that keeps running,
 `hold()` and `resume()` in PHP. In the browser:
 
     const m = osf.Meeting.request(await osf.Key.load(user), user, location.origin, 'login', '', { deltaMs: 5000 })

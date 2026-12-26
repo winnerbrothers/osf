@@ -58,6 +58,8 @@ type Meeting struct {
 	ready   bool
 	planets [2]string
 	heard   time.Time // last valid message from the other side
+
+	user, enrolled string // set by LoginServer.Meet: the user and the stored key the meeting was made with
 }
 
 // RequestMeeting is for the device that asks for the act. An act has a name of 1 to 64 bytes; data may be nil.

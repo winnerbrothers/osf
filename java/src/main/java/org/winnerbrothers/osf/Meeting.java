@@ -40,15 +40,24 @@ public final class Meeting {
     public static final class Options {
         private final Link.Options link = new Link.Options();
         private double idleMs = 60_000;
+        private boolean deltaGiven;
 
-        /** Oldest message accepted. Default 2000. */
-        public Options deltaMs(long v) { link.deltaMs(v); return this; }
+        /** Oldest message accepted. Default 2000; in {@link LoginServer#meet} that of the server. */
+        public Options deltaMs(long v) { link.deltaMs(v); deltaGiven = true; return this; }
         /** Longest life of the meeting. Default one hour. */
         public Options activeMs(long v) { link.activeMs(v); return this; }
         /** Refuse when the round trip is longer, which limits how far away a relay can be. Default: no limit. */
         public Options maxRttMs(double v) { link.maxRttMs(v); return this; }
         /** End when nothing valid has arrived for this long. Default 60000; {@code Double.POSITIVE_INFINITY}: no limit. */
         public Options idleMs(double v) { idleMs = v; return this; }
+
+        /** These options, with this value if none was given. */
+        Options orDeltaMs(long v) {
+            if (deltaGiven) return this;
+            Options o = new Options().deltaMs(v).activeMs(link.activeMs).idleMs(idleMs);
+            o.link.maxRttMs = link.maxRttMs;
+            return o;
+        }
     }
 
     private final Set<String> allowed;                   // null on the requesting side
@@ -60,6 +69,7 @@ public final class Meeting {
     private boolean ready = false;
     private List<String> planets;
     private double heard;                                // monotonic time of the last valid message
+    String user, enrolled;                               // set by LoginServer.meet: the user and the stored key it was made with
 
     private Meeting(Link link, String act, byte[] data, Set<String> allowed, double idleMs) {
         this.link = link;
@@ -81,6 +91,9 @@ public final class Meeting {
     /** The side that waits and permits only the acts named here. */
     public static Meeting accept(String key, String me, String peer, Collection<String> allowedActs) { return accept(key, me, peer, allowedActs, new Options()); }
     public static Meeting accept(String key, String me, String peer, Collection<String> allowedActs, Options options) {
+        return new Meeting(Link.accept(key, me, peer, options.link), null, new byte[0], Set.copyOf(allowedActs), options.idleMs);
+    }
+    static Meeting accept(Key key, String me, String peer, Collection<String> allowedActs, Options options) {
         return new Meeting(Link.accept(key, me, peer, options.link), null, new byte[0], Set.copyOf(allowedActs), options.idleMs);
     }
 

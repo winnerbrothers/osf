@@ -7,6 +7,7 @@
 // requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 // https://github.com/winnerbrothers/osf
 
+using System.ComponentModel;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -220,7 +221,12 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
         var age = Bits.Now() - a.Time;
         if (age < -1000 || age > deltaMs) return null;
         if (!Osf.VerifyTag(key, a.Time, cn, a.Tag, "login-c", $"{u}|{a.Id}|{sn}|{site}")) return null;
-        var token = Bits.Hex(RandomNumberGenerator.GetBytes(32));                       // only its hash is stored
+        return await OpenSessionAsync(user, enrolled!).ConfigureAwait(false);
+    }
+
+    private async Task<string?> OpenSessionAsync(string user, string enrolled)
+    {
+        string u = Bits.ShaHex(user), token = Bits.Hex(RandomNumberGenerator.GetBytes(32));   // only its hash is stored
         await _store.PutAsync("sess", Bits.ShaHex(token), user, sessionTtlMs, u).ConfigureAwait(false);
         if (await _store.GetAsync("user", u).ConfigureAwait(false) != enrolled)        // key replaced or user removed meanwhile
         {
@@ -228,6 +234,29 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
             return null;
         }
         return token;
+    }
+
+    // Meetings need X25519, which is in the package PlanetOsf.Link. Its LoginMeetings builds on the three methods below.
+
+    /// <summary>What a meeting with this user needs. Not for general use: call <c>MeetAsync</c> of PlanetOsf.Link.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public async Task<(string Site, long DeltaMs, Key Key, string? Enrolled)> MeetingAsync(string? user)
+    {
+        if (site.Length == 0) throw new OsfError("LoginServer(site: ...) is needed: it is this server's name in a meeting");
+        if (!IsName(user)) throw new Rejected("malformed");
+        var enrolled = await _store.GetAsync("user", Bits.ShaHex(user!)).ConfigureAwait(false);
+        return (site, deltaMs, Open(user!, enrolled) ?? Key.FromSeed(0, _m.Mac("dummy|" + user)), enrolled);
+    }
+    /// <summary>Whether the user still has the key of <see cref="MeetingAsync"/>.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public async Task<bool> IsCurrentAsync(string user, string enrolled) =>
+        await _store.GetAsync("user", Bits.ShaHex(user)).ConfigureAwait(false) == enrolled;
+    /// <summary>Session after a meeting that was checked by PlanetOsf.Link, or null.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public async Task<string?> SessionAfterMeetingAsync(string user, string enrolled)
+    {
+        await _store.PurgeAsync().ConfigureAwait(false);
+        return await OpenSessionAsync(user, enrolled).ConfigureAwait(false);
     }
 
     /// <summary>User of a session, or null.</summary>

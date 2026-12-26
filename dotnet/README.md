@@ -67,6 +67,24 @@ app.MapPost("/login", async (LoginAnswer a) =>
 
 Users are kept in memory by default. To keep them in a database, implement `IStore` and pass it to `LoginServer`.
 
+### Two new planets for every login
+
+With `PlanetOsf.Link`, `MeetAsync` gives the server's side of a [meeting](#meeting): both sides make a planet for this one login
+and forget it afterwards. The login above needs two round trips less and uses the registered planet.
+
+```csharp
+var ask = Meeting.Request(userKey, me: "이순신", peer: "https://example.com", act: "login");   // on the user's device
+var answer = await server.MeetAsync("이순신");              // on the server
+byte[]? step = ask.Start();                                 // each message is one HTTP request or answer
+for (var turn = answer; step != null; turn = turn == answer ? ask : answer) step = turn.Step(step);
+string? ticket = await server.SessionAsync(answer);         // null if refused
+ask.Hear(answer.Finish());                                  // both planets are gone
+Console.WriteLine(await server.WhoamiAsync(ticket));        // 이순신
+```
+
+For another act, for example a payment, use `server.MeetAsync(user, ["transfer"])` and **check `server.HoldsAsync(meeting)` in the
+same transaction that carries the act out.** It is false when the user's key was replaced or the user removed in the meantime.
+
 ## Link two devices
 
 ```csharp

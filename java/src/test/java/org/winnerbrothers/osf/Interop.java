@@ -25,6 +25,7 @@ import java.util.Map;
  *
  * peer connect|accept KEY ME PEER   one side of a link over stdin/stdout, one hex message per line, then 5 frames each way
  * meet request|accept KEY ME PEER   one side of a meeting for the act 열기 the same way, then one message each way and a final one
+ * login KEY USER SITE               the server's side of a login by meeting, for a user with this key
  * call JSON                         one function call [name, arguments...], result as JSON
  * fuzz FILE                         accept (1) or refuse (0) for every case in the file
  * serve USER KEY                    login server: a JSON line [user, nonce] gives a challenge, an answer gives [session user]
@@ -37,6 +38,7 @@ public final class Interop {
         switch (a[0]) {
             case "peer" -> peer(in, a[1], a[2], a[3], a[4]);
             case "meet" -> meet(in, a[1].equals("request"), a[2], a[3], a[4]);
+            case "login" -> login(in, a[1], a[2], a[3]);
             case "call" -> print(Osf.canonicalTx(call((List<?>) Json.parse(a[1]))));
             case "fuzz" -> fuzz((Map<?, ?>) Json.parse(Files.readString(Path.of(a[1]))));
             case "serve" -> serve(in, a[1], a[2]);
@@ -90,6 +92,19 @@ public final class Interop {
         }
         if (m.alive()) throw new IllegalStateException("alive after the final message");
         System.err.println("ok " + String.join(",", m.planets()));
+    }
+
+    private static void login(BufferedReader in, String key, String user, String site) throws IOException {
+        LoginServer srv = new LoginServer(Osf.newKey()).withSite(site);
+        srv.enroll(user, key);
+        Meeting m = srv.meet(user);
+        while (!m.ready()) {
+            byte[] out = m.step(Crypto.unhex(in.readLine().trim()));
+            if (out != null) print(Crypto.hex(out));
+        }
+        String session = srv.session(m);
+        if (!user.equals(srv.whoami(session))) throw new IllegalStateException("no session");
+        print(Crypto.hex(m.finish(session)));
     }
 
     private static void hear(Meeting m, BufferedReader in, String text) throws IOException {

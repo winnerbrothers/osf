@@ -58,6 +58,34 @@ session, err := server.Login(answer) // client -> server
 `nil` keeps users in memory: a real server needs a `Store` over its database (seven short methods) and a master key that is
 saved outside that database.
 
+### Two new planets for every login
+
+`Meet` gives the server's side of a [meeting](#meeting): both sides make a planet for this one login and forget it afterwards.
+The login above needs two round trips less and uses the registered planet.
+
+```go
+ask, _ := osf.RequestMeeting(key, "이순신", "https://example.com", "login", nil) // on the user's device
+ask.Suite = osf.SuiteX25519
+answer, _ := server.Meet("이순신", "login") // on the server, with the acts it allows
+
+msg, err := ask.Start() // each message is one HTTP request or answer
+for to, from := answer, ask; msg != nil && err == nil; to, from = from, to {
+	msg, err = to.Step(msg)
+}
+if err != nil {
+	log.Fatal(err)
+}
+session, err := server.Session(answer) // an error if refused
+if err != nil {
+	log.Fatal(err)
+}
+last, _ := answer.Finish(nil) // both planets are gone
+_, err = ask.Hear(last)
+```
+
+For another act, for example a payment, name it in `Meet` and **check `server.Holds(meeting)` in the same transaction that carries the
+act out.** It is false when the user's key was replaced or the user removed in the meantime.
+
 ## Link two devices
 
 ```go

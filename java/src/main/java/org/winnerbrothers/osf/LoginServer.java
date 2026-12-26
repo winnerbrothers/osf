@@ -15,6 +15,7 @@ import static org.winnerbrothers.osf.Crypto.isNonce;
 import static org.winnerbrothers.osf.Crypto.random;
 import static org.winnerbrothers.osf.Crypto.shaHex;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import org.winnerbrothers.osf.LoginClient.Answer;
@@ -70,12 +71,14 @@ public final class LoginServer {
     /** @throws AlreadyEnrolled if the name is taken
      *  @throws IllegalArgumentException unless the name has 1 to 128 characters without '|' and line breaks and differs from the site */
     public String enroll(String user, String key) {
-        if (user == null || !Link.ID.matcher(user).matches() || user.equals(site)) throw new IllegalArgumentException("a user name has 1 to 128 characters without '|' and line breaks");
+        if (!isName(user)) throw new IllegalArgumentException("a user name has 1 to 128 characters without '|' and line breaks");
         Key.parse(key);
         String box = master.encrypt(Crypto.utf8(key), "user|" + user);
         if (!store.add("user", shaHex(user), box, Store.NEVER, "")) throw new AlreadyEnrolled(user);
         return key;
     }
+
+    private boolean isName(String user) { return user != null && Link.ID.matcher(user).matches() && !user.equals(site); }
 
     public boolean isEnrolled(String user) { return store.get("user", shaHex(user)) != null; }
 
@@ -138,14 +141,68 @@ public final class LoginServer {
         long now = System.currentTimeMillis();
         if (key == null || a.time() < (Long) r.get(3) || a.time() > now + 1000 || a.time() < now - deltaMs) return null;
         if (!key.verifyTag(a.time(), clientNonce, a.tag(), "login-c", u + "|" + a.id() + "|" + nonce + "|" + site)) return null;
-        String token = hex(random(32));                  // only its hash is stored
-        store.put("sess", shaHex(token), user, now + sessionTtlMs, u);
+        return openSession(user, enrolled);
+    }
+
+    /** @param enrolled the stored key with which the login began */
+    private String openSession(String user, String enrolled) {
+        String u = shaHex(user), token = hex(random(32));   // only its hash is stored
+        store.put("sess", shaHex(token), user, System.currentTimeMillis() + sessionTtlMs, u);
         if (!enrolled.equals(store.get("user", u))) {    // key replaced or user removed meanwhile
             logout(token);
             return null;
         }
         return token;
     }
+
+    // -- login by meeting --------------------------------------------------------------------------------------------
+
+    /** Our side of a {@link Meeting} for the act {@code login}. */
+    public Meeting meet(String user) { return meet(user, List.of("login")); }
+
+    public Meeting meet(String user, Collection<String> acts) { return meet(user, acts, new Meeting.Options()); }
+
+    /**
+     * Our side of a {@link Meeting} with this user, whose program calls {@code Meeting.request(key, user, site, act)}. When it
+     * is {@code ready()}, call {@link #session} for a login, or {@link #holds} before carrying out another act. A name that
+     * nobody has is refused like a wrong key.
+     *
+     * @throws Rejected if nobody can have this name
+     * @throws OsfException if this server has no site: see {@link #withSite}
+     */
+    public Meeting meet(String user, Collection<String> acts, Meeting.Options options) {
+        if (site.isEmpty()) throw new OsfException("withSite(...) is needed: it is this server's name in a meeting");
+        String u;
+        try {
+            if (!isName(user)) throw new Rejected("malformed");
+            u = shaHex(user);
+        } catch (IllegalArgumentException e) {           // unpaired surrogates from JSON
+            throw new Rejected("malformed");
+        }
+        String enrolled = store.get("user", u);
+        Key key = enrolled == null ? new Key(0, master.mac("dummy|" + user)) : open(user, enrolled);
+        Meeting m = Meeting.accept(key, site, user, acts, options.orDeltaMs(deltaMs));
+        m.user = user;
+        m.enrolled = enrolled;
+        return m;
+    }
+
+    /**
+     * True while the planets of a meeting made by {@code meet} are alive and the user still has the same key. Call it for every
+     * act, in the same lock or database transaction that carries the act out.
+     */
+    public boolean holds(Meeting m) {
+        return m.ready() && m.alive() && m.enrolled != null && m.enrolled.equals(store.get("user", shaHex(m.user)));
+    }
+
+    /** Session token after a meeting for the act {@code login}, or null if it is refused. */
+    public String session(Meeting m) {
+        if (!holds(m) || !m.act().equals("login")) return null;
+        store.purge();
+        return openSession(m.user, m.enrolled);
+    }
+
+    // -- sessions ----------------------------------------------------------------------------------------------------
 
     /** User of a session, or null. */
     public String whoami(String token) { return isNonce(token) ? store.get("sess", shaHex(token)) : null; }

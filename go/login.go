@@ -303,10 +303,15 @@ func (s *LoginServer) Enroll(user string) (*Key, error) {
 	return k, nil
 }
 
+// isName: such a name can take part in a meeting with this server.
+func (s *LoginServer) isName(user string) bool {
+	return validUser(user) && utf8.RuneCountInString(user) <= 128 && !strings.ContainsAny(user, "|\n") && user != s.Site
+}
+
 // EnrollKey creates a user who already has a key. An existing user gives ErrAlreadyEnrolled. A name has 1 to 128
 // characters without "|" and line breaks and differs from Site; any other gives a [Rejected] error.
 func (s *LoginServer) EnrollKey(user string, key *Key) error {
-	if !validUser(user) || utf8.RuneCountInString(user) > 128 || strings.ContainsAny(user, "|\n") || user == s.Site {
+	if !s.isName(user) {
 		return errMalformed
 	}
 	ok, err := s.store.Add("user", shaHex(user), EncryptAAD(s.master, []byte(key.Text()), "user|"+user), 0, "")
@@ -425,7 +430,12 @@ func (s *LoginServer) Login(a LoginAnswer) (session string, err error) {
 		!VerifyTag(key, a.Time, cn, a.Tag, "login-c", u+"|"+a.ID+"|"+sn+"|"+s.Site) {
 		return "", errLogin
 	}
-	token := hex.EncodeToString(random(32)) // only its hash is stored
+	return s.openSession(user, enrolled)
+}
+
+// openSession makes a session for a user whose stored key was enrolled when the login began.
+func (s *LoginServer) openSession(user, enrolled string) (string, error) {
+	u, token := shaHex(user), hex.EncodeToString(random(32)) // only its hash is stored
 	if err := s.store.Put("sess", shaHex(token), user, s.SessionTTL, u); err != nil {
 		return "", err
 	}
@@ -434,6 +444,60 @@ func (s *LoginServer) Login(a LoginAnswer) (session string, err error) {
 		return "", errors.Join(errLogin, err, e)
 	}
 	return token, nil
+}
+
+// Meet makes the server's side of a [Meeting] (spec section 10) with this user, whose program calls
+// RequestMeeting(key, user, site, act, data). Name the acts to allow, for example "login"; without any, none is allowed.
+// When the meeting is Ready, call [LoginServer.Session] for a login, or [LoginServer.Holds] before carrying out another act.
+// A name that nobody has is refused like a wrong key. The suite is X25519, which browsers have; Delta is that of the server.
+func (s *LoginServer) Meet(user string, acts ...string) (*Meeting, error) {
+	if s.Site == "" {
+		return nil, errors.New("osf: LoginServer.Site is needed: it is this server's name in a meeting")
+	}
+	if !s.isName(user) {
+		return nil, errMalformed
+	}
+	rec, ok, err := s.store.Get("user", shaHex(user))
+	if err != nil {
+		return nil, err
+	}
+	key := newKey(0, s.master.mac("dummy|", user))
+	if ok {
+		if key, err = s.openKey(user, rec); err != nil {
+			return nil, err
+		}
+	}
+	m, err := AcceptMeeting(key, s.Site, user, acts)
+	if err != nil {
+		return nil, err
+	}
+	m.Suite, m.Delta, m.user, m.enrolled = SuiteX25519, s.Delta, user, rec
+	return m, nil
+}
+
+// Holds reports whether the planets of a meeting made by Meet have met and are alive and the user still has the same key.
+// Call it for every act, in the same lock or database transaction that carries the act out.
+func (s *LoginServer) Holds(m *Meeting) (bool, error) {
+	if !m.Ready() || !m.Alive() || m.enrolled == "" {
+		return false, nil
+	}
+	now, ok, err := s.store.Get("user", shaHex(m.user))
+	return err == nil && ok && now == m.enrolled, err
+}
+
+// Session returns a session token after a meeting for the act "login". Every refusal gives the same [Rejected] error.
+func (s *LoginServer) Session(m *Meeting) (string, error) {
+	ok, err := s.Holds(m)
+	if err != nil {
+		return "", err
+	}
+	if !ok || m.Act() != "login" {
+		return "", errLogin
+	}
+	if err := s.store.Purge(); err != nil {
+		return "", err
+	}
+	return s.openSession(m.user, m.enrolled)
 }
 
 // WhoAmI returns the user of a session, or a [Rejected] error if the session is unknown or expired.

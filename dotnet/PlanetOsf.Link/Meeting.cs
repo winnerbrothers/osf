@@ -32,6 +32,7 @@ public sealed class Meeting
     private Link? _link;                                                     // null after the end
     private Channel? _ch;
     private double _heard;
+    internal string? User, Enrolled;                                         // set by LoginMeetings: the user and the stored key it was made with
 
     private Meeting(Link link, string? act, byte[] data, HashSet<string>? allowed, long? idleMs) =>
         (_link, Act, Data, _allowed, _idleMs) = (link, act, data, allowed, idleMs);

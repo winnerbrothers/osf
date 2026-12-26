@@ -733,6 +733,79 @@ public class OsfTest {
         refused(OsfException.class, null, () -> Meeting.accept(k, "a", "b", Set.of("x")).start(), "start on the wrong side");
     }
 
+    // -- login by meeting --------------------------------------------------------------------------------------------
+
+    static final String BANK = "https://bank.example";
+
+    /** One whole login or other act: session of the act, null if there is none. */
+    static String act(LoginServer s, String key, String user, String site, String act, List<String> acts) {
+        Pair p = new Pair(Meeting.request(key, user, site, act), s.meet(user, acts)).meet();
+        ok(s.holds(p.a) || !s.isEnrolled(user), "holds");
+        String token = s.session(p.a);
+        p.b.hear(p.a.finish());
+        ok(!p.a.alive() && !p.b.alive() && !s.holds(p.a) && s.session(p.a) == null, "nothing after the end");
+        return token;
+    }
+    static String login(LoginServer s, String key) { return act(s, key, "이순신", BANK, "login", List.of("login")); }
+
+    static void loginByMeeting() throws Exception {
+        LoginServer[] srv = new LoginServer[1];
+        boolean[] during = new boolean[1];
+        Store real = Store.inMemory();
+        Store hook = (Store) java.lang.reflect.Proxy.newProxyInstance(OsfTest.class.getClassLoader(), new Class<?>[] {Store.class}, (p, m, a) -> {
+            if (m.getName().equals("put") && a[0].equals("sess") && during[0]) srv[0].replaceKey("이순신");
+            return m.invoke(real, a);
+        });
+        LoginServer s = srv[0] = new LoginServer(Osf.newKey(), hook).withSite(BANK);
+        String k = s.enroll("이순신"), longest = "가".repeat(128), k2 = s.enroll(longest);
+        ok("이순신".equals(s.whoami(login(s, k))), "login by meeting");
+        ok(longest.equals(s.whoami(act(s, k2, longest, BANK, "login", List.of("login")))), "longest name");
+        ok(act(s, k, "이순신", BANK, "transfer", List.of("login", "transfer")) == null, "another act gives no session");
+
+        rejected("request not authentic", () -> login(s, Osf.newKey()), "wrong key");
+        rejected("request not authentic", () -> act(s, k, "김좌진", BANK, "login", List.of("login")), "unknown user");
+        rejected("wrong suite or identity", () -> act(s, k, "이순신", "https://evil.example", "login", List.of("login")), "made for another site");
+        rejected("act not allowed", () -> act(s, k, "이순신", BANK, "transfer", List.of("login")), "act not allowed");
+        for (String bad : new String[] {null, "", "a|b", "a\nb", "x".repeat(129), "\ud800", BANK}) rejected("malformed", () -> s.meet(bad), "name " + bad);
+        refused(OsfException.class, null, () -> new LoginServer(Osf.newKey()).meet("이순신"), "server without a site");
+        Meeting plain = met(k).a;
+        ok(!s.holds(plain) && s.session(plain) == null, "a meeting that this server did not make");
+        Meeting early = s.meet("이순신");
+        ok(!s.holds(early) && s.session(early) == null, "before the planets have met");
+
+        // An act begun with the old key must not be carried out after the key was replaced or the user removed.
+        Pair p = new Pair(Meeting.request(k, "이순신", BANK, "transfer"), s.meet("이순신", Set.of("transfer"))).meet();
+        ok(s.holds(p.a), "holds before the key is replaced");
+        String fresh = s.replaceKey("이순신");
+        ok(!s.holds(p.a) && p.a.alive(), "does not hold with the old key");
+        during[0] = true;
+        ok(login(s, fresh) == null, "key replaced while the session is stored");
+        during[0] = false;
+        String last = s.replaceKey("이순신");
+        Pair q = new Pair(Meeting.request(last, "이순신", BANK, "login"), s.meet("이순신")).meet();
+        s.remove("이순신");
+        ok(!s.holds(q.a) && s.session(q.a) == null, "removed user");
+
+        // The server's limit for the age of a message holds unless the options name another one.
+        LoginServer strict = new LoginServer(Osf.newKey(), Store.inMemory(), 50, 60_000).withSite(BANK);
+        String ks = strict.enroll("이순신");
+        for (int i = 0; i < 3; i++) {
+            Meeting.Options o = i == 0 ? new Meeting.Options() : new Meeting.Options().idleMs(30_000);
+            if (i == 2) o.deltaMs(5000);
+            Pair w = new Pair(Meeting.request(ks, "이순신", BANK, "login"), strict.meet("이순신", List.of("login"), o)).meet();
+            byte[] late = w.b.say("x");
+            Thread.sleep(120);
+            if (i == 2) ok(w.a.hear(late).length == 1, "limit from the options");
+            else rejected("stale", () -> w.a.hear(late), "limit of the server");
+        }
+
+        LoginServer brief = new LoginServer(Osf.newKey(), real, 5000, 1).withSite(BANK);      // expired sessions are cleaned up
+        String kb = brief.enroll("김좌진");
+        String t = act(brief, kb, "김좌진", BANK, "login", List.of("login"));
+        Thread.sleep(20);
+        ok(t != null && brief.whoami(t) == null, "session expires");
+    }
+
     // --------------------------------------------------------------------------------------------------------------
 
     static int run(Path vectors) throws Exception {
@@ -748,6 +821,7 @@ public class OsfTest {
         parts.put("handshake", OsfTest::handshake);
         parts.put("channel", OsfTest::channel);
         parts.put("meeting", OsfTest::meeting);
+        parts.put("login by meeting", OsfTest::loginByMeeting);
         ExecutorService ex = Executors.newFixedThreadPool(4);
         Map<String, Future<?>> running = new LinkedHashMap<>();
         parts.forEach((name, f) -> running.put(name, ex.submit(() -> { f.run(); return null; })));
