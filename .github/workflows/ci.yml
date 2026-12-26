@@ -17,7 +17,6 @@ jobs:
           - { os: ubuntu-latest, python: "3.11", pin: "" }
           - { os: ubuntu-latest, python: "3.13", pin: "" }
           - { os: windows-latest, python: "3.13", pin: "" }
-          - { os: macos-latest, python: "3.13", pin: "" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

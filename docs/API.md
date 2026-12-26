@@ -163,7 +163,8 @@ Files are written in one format, which every language reads:
 | Rust | `FileCipher::encrypt(&key, now, rng)` `.head()` `.chunk(data, last)` | `FileCipher::decrypt(&key, head)` `.chunk(data, last)` |
 | C | `osf_file_encrypt` `osf_file_chunk` | `osf_file_decrypt` `osf_file_chunk` |
 
-The target file appears only when the whole source is authentic. In JavaScript a file is a `Blob` or `File`; in Node.js `await openAsBlob(path)`
+The target file appears only when the whole source is authentic; otherwise an older target is kept. On Linux and macOS only its owner can read
+it; change the mode if other users need it. In JavaScript a file is a `Blob` or `File`; in Node.js `await openAsBlob(path)`
 gives one. In Rust and C the program reads and writes the chunks itself and must not use the output before the last chunk succeeded.
 
 The time of encryption is visible in the result. The length of the data is visible too.

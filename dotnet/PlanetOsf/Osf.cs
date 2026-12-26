@@ -209,11 +209,13 @@ public static class Osf
     // A temporary file is renamed, so that a failure never leaves partial output.
     private static void Transform(string source, string target, Action<Stream, Stream> run)
     {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;      // as in the other languages
         var tmp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(target))!, ".osf-" + Bits.Hex(RandomNumberGenerator.GetBytes(8)));
         try
         {
             using (var i = File.OpenRead(source))
-            using (var o = new FileStream(tmp, FileMode.CreateNew)) run(i, o);
+            using (var o = new FileStream(tmp, options)) run(i, o);
             File.Move(tmp, target, true);
         }
         finally { File.Delete(tmp); }

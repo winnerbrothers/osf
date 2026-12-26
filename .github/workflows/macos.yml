@@ -1,0 +1,20 @@
+name: osf-native CI, macOS
+
+# In a file of its own: GitHub often has no macOS runner free, which must not hide the results of the other jobs.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  python:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install -e "./python[dev]"
+      - run: python kat/generate_vectors.py --check
+      - run: python -m pytest python/tests -v
+      - run: osf attack

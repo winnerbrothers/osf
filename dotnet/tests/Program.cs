@@ -668,6 +668,7 @@ void Files(string key, string other)
         Osf.EncryptFile(key, a, b);
         Osf.DecryptFile(key, b, c);
         Ok(File.ReadAllBytes(c).AsSpan().SequenceEqual(data), $"file {n}");
+        if (!OperatingSystem.IsWindows()) Ok(File.GetUnixFileMode(c) == (UnixFileMode.UserRead | UnixFileMode.UserWrite), "only the owner can read the target");
         File.Delete(c);
         var box = File.ReadAllBytes(b);
         byte[] flip = [.. box];
