@@ -28,6 +28,7 @@ Or with Composer, straight from GitHub (the package is not on Packagist):
 ```bash
 composer config repositories.osf vcs https://github.com/winnerbrothers/osf
 composer require winnerbrothers/osf:^0.3.2
+composer require winnerbrothers/osf:dev-main      # main
 ```
 
 ## JavaScript
@@ -63,7 +64,7 @@ git clone -b v0.3.2 https://github.com/winnerbrothers/osf
 dotnet add reference osf/dotnet/PlanetOsf/PlanetOsf.csproj
 ```
 
-`PlanetOsf` has no dependencies; `PlanetOsf.Link` (device links) uses BouncyCastle for X25519. Usage: [dotnet/README.md](../dotnet/README.md).
+`PlanetOsf` has no dependencies; `PlanetOsf.Link` (device links; on *main* also meetings and storage planets) uses BouncyCastle for X25519. Usage: [dotnet/README.md](../dotnet/README.md).
 
 ## Go 1.24+
 
