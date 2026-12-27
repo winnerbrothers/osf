@@ -167,6 +167,7 @@ function sign(#[\SensitiveParameter] Key|string $key, string $data, string $purp
 
 function verify(#[\SensitiveParameter] Key|string $key, string $data, mixed $token, string $purpose = 'data', ?int $maxAgeMs = null, ?int $now = null): bool
 {
+    if ($token instanceof \Stringable) $token = (string) $token;
     $p = is_string($token) ? explode('.', $token) : [];
     if (count($p) !== 4 || $p[0] !== 'osfs') return false;
     try {
@@ -682,6 +683,7 @@ final class TxVerifier
     /** Accepts each signed transaction once. False also for data that cannot be a transaction, such as an amount with a decimal point. */
     public function accept(#[\SensitiveParameter] Key|string $key, mixed $tx, #[\SensitiveParameter] mixed $token): bool
     {
+        if ($token instanceof \Stringable) $token = (string) $token;
         if (!is_string($token) || !is_array($tx) && !$tx instanceof \stdClass) return false;
         try { $s = canonical_tx($tx); } catch (\InvalidArgumentException|\JsonException) { return false; }
         if (!verify($key, $s, $token, 'tx', $this->maxAgeMs)) return false;

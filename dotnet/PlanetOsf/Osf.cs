@@ -298,7 +298,7 @@ public static class Osf
             case IEnumerable when !Plain(v): throw new ArgumentException($"{v.GetType()} may hold more than its elements: copy it to a dictionary or a list");
             case IDictionary x: Members(x.Keys.Cast<object>().Select(k => (k as string ?? throw new ArgumentException("names must be text"), x[k])), b, depth); break;
             case IEnumerable<KeyValuePair<string, object?>> x: Members(x.Select(p => (p.Key, p.Value)), b, depth); break;
-            case byte[]: throw new ArgumentException("bytes have no agreed JSON form: use text");
+            case byte[] or ArraySegment<byte>: throw new ArgumentException("bytes have no agreed JSON form: use text");
             case IEnumerable x: List(x.Cast<object?>(), b, depth); break;
             default:
                 var type = v.GetType();

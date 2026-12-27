@@ -255,7 +255,7 @@ async Task Tx()
     foreach (var bad in new object[] { 0.5, 1e300, 9007199254740992, new { a = 1.5m }, JsonDocument.Parse("""{"a":1,"a":2}""").RootElement, JsonDocument.Parse("""["\ud800"]""").RootElement })
         try { Osf.CanonicalTx(bad); Ok(false, "accepted " + bad); } catch (ArgumentException) { Ok(true, ""); }
     // a tuple, a class, bytes, half a surrogate pair, names that are not text: refused, never signed without a part of the contents
-    foreach (var bad in new object[] { (1, 2), new Uri("http://a.test"), DateTime.UnixEpoch, new byte[] { 1 }, "\ud800", new { a = "\udc00" }, new Dictionary<int, int> { [1] = 2 }, 0.5m, double.NaN,
+    foreach (var bad in new object[] { (1, 2), new Uri("http://a.test"), DateTime.UnixEpoch, new byte[] { 1 }, new ArraySegment<byte>([1, 2]), "\ud800", new { a = "\udc00" }, new Dictionary<int, int> { [1] = 2 }, 0.5m, double.NaN,
         JsonNode.Parse("{\"a\":\"\\ud800\"}")!, JsonNode.Parse(string.Concat(Enumerable.Repeat("[", 60)) + "1.5" + string.Concat(Enumerable.Repeat("]", 60)))!, new JsonObject { ["a"] = JsonValue.Create((1, 2)) }, new Own { 1 },
         new System.Collections.Specialized.NameValueCollection { ["amount"] = "500" }, new System.Net.WebHeaderCollection { ["amount"] = "500" }, System.Web.HttpUtility.ParseQueryString("amount=500"),
         System.Xml.Linq.XElement.Parse("<pay><to>x</to></pay>"), new[] { 1, 2 }.GroupBy(x => x % 2), new[] { 1, 2 }.ToLookup(x => x % 2), new int[2, 2] })

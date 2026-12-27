@@ -154,6 +154,7 @@ foreach ($stores as $name => $st) {
     ok($st->get('k', 'a') === '2' && $st->deleteGroup('k', 'g') === 0 && !$st->add('k', 'a', '3') && $st->deleteGroup('k', 'h') === 1 && $st->add('k', 'a', '3', -1) && $st->add('k', 'a', '4') && $st->take('k', 'a') === '4', "$name put, add, groups");
 }
 foreach ([fn() => Link::connect($k, 'a', 'b', maxRttMs: NAN), fn() => Link::accept($k, 'a', 'b', maxRttMs: -1.0), fn() => Meeting::request($k, 'a', 'b', 'x', idleMs: -1), fn() => Meeting::accept($k, 'a', 'b', ['x'], idleMs: PHP_INT_MAX), fn() => new OSF\TxVerifier($st, -1), fn() => new OSF\TxVerifier($st, PHP_INT_MAX), fn() => new LoginServer($k, $st, sessionTtlMs: PHP_INT_MAX), fn() => Link::connect($k, 'a', 'b', activeMs: PHP_INT_MAX), fn() => Link::accept($k, 'a', 'b', -1)] as $g) { try { $g(); ok(false, 'bad time'); } catch (InvalidArgumentException) { ok(true, ''); } }
+$text = new class(osf_sign($k, 'x')) { public function __construct(private string $s) {} public function __toString(): string { return $this->s; } }; ok(osf_verify($k, 'x', $text), 'a text object');
 foreach ([null, 5, [], new stdClass, true] as $bad) ok((new OSF\TxVerifier($st))->accept($k, ['a' => 1], $bad) === false && OSF\verify($k, 'x', $bad) === false && osf_verify($k, 'x', $bad) === false, 'a token that is not text');
 {   // a directory whose name looks like a pattern
     $fs = new FileStore("$dir/app[1]*"); $fs->put('sess', 'x', '1', null, 'g'); $fs->put('sess', 'y', '1', -1, 'g');
