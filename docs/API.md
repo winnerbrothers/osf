@@ -364,7 +364,7 @@ a bank and its customer, not a public ledger.
 
 What may be signed: objects with text names, lists, text, whole numbers up to 2^53-1, booleans and null. Everything else is refused when you
 sign, and `accept` answers false. In PHP decode JSON from outside with `json_decode($s)`, not `json_decode($s, true)`: as arrays, `{}` and
-`[]` are the same. In .NET pass anonymous objects, dictionaries, lists or nodes
+`[]` are the same. In Python pass `dict`, `list` and `tuple` themselves, not subclasses such as form data. In .NET pass anonymous objects, dictionaries, lists or nodes
 of System.Text.Json; tuples, objects of your own classes, `NameValueCollection`,
 XML and the types of Newtonsoft.Json are refused.
 

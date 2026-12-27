@@ -54,6 +54,8 @@ osf_file *osf_file_decrypt(const char *key, const uint8_t head[OSF_FILE_HEAD]); 
 int64_t osf_file_chunk(osf_file *f, const uint8_t *data, size_t len, int32_t last, uint8_t *out, size_t cap);
 void osf_file_free(osf_file *f);
 
+/* Times are 0 to 2^53-1 milliseconds; a link or a meeting with another one (such as -1) is NULL. */
+
 /* Device link, suite X25519. One thread at a time per link. max_rtt_ms = 0: no limit; delta_ms and active_ms must be
  * given (usual: 2000 and 3600000). The round trip includes the time this device needs for its part of the key exchange: on a slow
  * device measure that first. NULL on bad arguments. */

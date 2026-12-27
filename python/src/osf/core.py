@@ -230,7 +230,7 @@ def verify(key: KeyLike, data: Data, token: str, purpose: str = "data",
     try:
         head, ts, nonce, tg = token.split(".")
         t = parse_t(ts)
-    except (ValueError, AttributeError, Rejected):
+    except (ValueError, TypeError, AttributeError, Rejected):
         return False
     if head != "osfs":
         return False

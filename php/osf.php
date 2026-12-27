@@ -464,7 +464,7 @@ final class FileStore implements Store
         $n = 0;
         foreach ($this->files('') as $f) {
             if (!is_file($f)) continue;
-            if ((str_starts_with(basename($f), 'tmp-') ? @filemtime($f) < time() - 3600 : $this->over($this->read($f))) && @unlink($f)) $n++;
+            if ((preg_match('/^tmp-[0-9a-f]{24}$/D', basename($f)) === 1 ? @filemtime($f) < time() - 3600 : $this->over($this->read($f))) && @unlink($f)) $n++;
         }
         return $n;
     }
@@ -1391,7 +1391,7 @@ function osf_decrypt(#[\SensitiveParameter] string $key, string $box, string $aa
 function osf_encrypt_file(#[\SensitiveParameter] string $key, string $src, string $dst): void { OSF\file_transform($key, $src, $dst, true); }
 function osf_decrypt_file(#[\SensitiveParameter] string $key, string $src, string $dst): void { OSF\file_transform($key, $src, $dst, false); }
 function osf_sign(#[\SensitiveParameter] string $key, string $data, string $purpose = 'data'): string { return OSF\sign($key, $data, $purpose); }
-function osf_verify(#[\SensitiveParameter] string $key, string $data, string $token, string $purpose = 'data', ?int $maxAgeMs = null): bool { return OSF\verify($key, $data, $token, $purpose, $maxAgeMs); }
+function osf_verify(#[\SensitiveParameter] string $key, string $data, mixed $token, string $purpose = 'data', ?int $maxAgeMs = null): bool { return OSF\verify($key, $data, $token, $purpose, $maxAgeMs); }
 function osf_lock_key(#[\SensitiveParameter] string $key, #[\SensitiveParameter] string $password): string { return OSF\lock_key($key, $password); }
 function osf_unlock_key(string $locked, #[\SensitiveParameter] string $password): string { return OSF\unlock_key($locked, $password); }
 

@@ -23,7 +23,7 @@ Formats are unchanged. Two checks are stricter: the names that `enroll` accepts,
   message; a pairing has a time limit now, and the documentation says why it must be started by a person; `HsmKey.create` refuses a label
   that exists, and a PIN is checked although the session is open; `osf encrypt` refuses to replace the key file; `ClockGuard` keeps reporting
   a clock that stays wrong. The specification describes pairing (section 12).
-- Found by independent reviews of the core in all languages (the first five also in 0.3.2):
+- Found by independent reviews of the core in all languages (the first six also in 0.3.2):
   - `PdoStore.put` (PHP) replaced an entry in two statements on MySQL and PostgreSQL. In the moment between them, during `replaceKey`,
     somebody else could register the name of that user. It is one statement now. **Anyone who uses `replaceKey` with `PdoStore` should update.**
   - `PdoStore` in a table that is not UTF-8: sessions of users with Korean names could not be stored. Sessions are stored in another form now:
@@ -31,11 +31,13 @@ Formats are unchanged. Two checks are stricter: the names that `enroll` accepts,
     or `*` did not find its files, and a failed write ended without an error.
   - `TxVerifier` (all six languages that have it) never removed old transactions from its store. It does so once a minute now, in PHP at every
     call (`FileStore`: at one of 50).
-  - A limit of NaN for the round trip switched the check off in Python, PHP, Java and .NET. Such limits are refused.
+  - A limit of NaN for the round trip switched the check off in Python, PHP, JavaScript, Java and .NET, and
+    so did -1 in C. Such limits are refused.
   - `TxVerifier.accept` raised an error for data that cannot be a transaction. It answers false. Times that overflow are refused.
   - `canonical_tx`: .NET signed a tuple as `{}` and could sign an object without its private parts; JavaScript did the same with `Date` and `Map`.
     Such values are refused, as are collections that hold more than their elements, such as
-    `JObject`, `NameValueCollection` and XML nodes, which .NET signed without a part of their contents. PHP takes `stdClass`, which keeps `{}` and `[]` apart.
+    `JObject`, `NameValueCollection` and XML nodes, which .NET signed without a part of their contents. Python signed only a part of a `SimpleCookie`
+    or of a form with two values for one name, Java left out the defaults of `Properties`, Go rounded a `json.Number`. PHP takes `stdClass`, which keeps `{}` and `[]` apart.
   - PHP: `print_r`, `var_dump` and `serialize` of a `Meeting`, `Link`, `Channel` or `PlanetToken` no longer show secrets. Rust: the same for `Debug`.
   - Rust: keys are wiped where they were; moving them left copies in memory. The AES key schedule is wiped as well.
   - Rust: `osf-core` as a dependency of a program without the standard library did not build. The crate type is `rlib` now; the C library

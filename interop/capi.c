@@ -213,6 +213,8 @@ int main(void) {
     OK(osf_tag(key, 1790000000000ull, "abc", "auth", "", tag, OSF_TAG_SIZE) == 64 && strlen(tag) == 64);
     OK(osf_tag(key, 1790000000000ull, "a|b", "auth", "", tag, OSF_TAG_SIZE) < 0 && osf_tag(key, ~0ull, "abc", "auth", "", tag, OSF_TAG_SIZE) < 0);
 
+    OK(!osf_link_new(1, key, "a", "b", 2000, 60000, -1) && !osf_link_new(1, key, "a", "b", -1, 60000, 0) && !osf_link_new(0, key, "a", "b", 2000, -1, 0));
+    OK(!osf_meeting_request(key, "a", "b", "x", NULL, 0, 2000, 60000, 0, -1) && !osf_meeting_request(key, "a", "b", "x", NULL, 0, 2000, 60000, -1, 0));
     OK(!osf_link_new(1, key, "a", "a", 2000, 60000, 0) && !osf_link_new(1, NULL, "a", "b", 2000, 60000, 0) && !osf_link_new(1, key, "a|", "b", 2000, 60000, 0));
     for (int alter = 0; alter <= 6; alter++) {                /* 0: untouched; else one byte of that message is changed */
         osf_link *a = osf_link_new(1, key, "gcs", "uav", 2000, 60000, 0), *b = osf_link_new(0, key, "uav", "gcs", 2000, 60000, 0);

@@ -245,7 +245,9 @@ public class OsfTest {
         ok(once(() -> bank.accept(k, new TreeMap<>(tx), t)) == 1 && !bank.accept(k, tx, t), "transaction once");
         String old = Key.parse(k).sign(Crypto.utf8(Osf.canonicalTx(tx)), "tx", System.currentTimeMillis() - 61_000);
         ok(!bank.accept(k, tx, old), "expired transaction");
-        for (Object bad : new Object[] {Map.of("amount", 1.5), Map.of("x", "\ud800"), new Object(), Map.of(1, 2), deep(100_000)}) {
+        java.util.Properties pay = new java.util.Properties(); pay.put("amount", "500"); java.util.Properties defaults = new java.util.Properties(pay); defaults.put("to", "x");
+        Map<Object, Object> twice = new java.util.IdentityHashMap<>(); twice.put(new String("a"), 1); twice.put(new String("a"), 2);
+        for (Object bad : new Object[] {Map.of("amount", 1.5), Map.of("x", "\ud800"), new Object(), Map.of(1, 2), deep(100_000), defaults, twice}) {
             ok(!bank.accept(k, bad, t), "not a transaction");
             try { Osf.signTx(k, bad); ok(false, "signed what is not a transaction"); } catch (IllegalArgumentException e) { ok(true, ""); }
         }

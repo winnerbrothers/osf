@@ -11,6 +11,11 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const TOO_SMALL: i64 = -1;
 const BAD_ARG: i64 = -2;
+/// A time in milliseconds. -1 in C is the largest number here and would switch a limit off.
+fn span(ms: u64) -> Result<u64, E> { if ms <= crate::MAX_T { Ok(ms) } else { Err(E(BAD_ARG)) } }
+fn link_options(delta_ms: u64, active_ms: u64, max_rtt_ms: u64) -> Result<LinkOptions, E> {
+    Ok(LinkOptions { delta_ms: span(delta_ms)?, active_ms: span(active_ms)?, max_rtt_us: Some(span(max_rtt_ms)?).filter(|m| *m > 0).map(|m| m.saturating_mul(1000)) })
+}
 const INTERNAL: i64 = -3;
 
 struct E(i64);
@@ -79,7 +84,7 @@ pub unsafe extern "C" fn osf_decrypt(key: *const c_char, boxed: *const c_char, a
 pub unsafe extern "C" fn osf_link_new(connect: i32, key: *const c_char, me: *const c_char, peer: *const c_char, delta_ms: u64, active_ms: u64, max_rtt_ms: u64) -> *mut Link {
     let mut l = None;
     guard(|| {
-        let o = LinkOptions { delta_ms, active_ms, max_rtt_us: (max_rtt_ms > 0).then(|| max_rtt_ms.saturating_mul(1000)) };
+        let o = link_options(delta_ms, active_ms, max_rtt_ms)?;
         let k = Key::parse(s(key)?)?;
         l = Some(if connect != 0 { Link::connect(&k, s(me)?, s(peer)?, o)? } else { Link::accept(&k, s(me)?, s(peer)?, o)? });
         Ok(0)
@@ -144,16 +149,15 @@ unsafe fn boxed<T>(f: impl FnOnce() -> Result<T, E>) -> *mut T {
     guard(|| { v = Some(f()?); Ok(0) });
     v.map_or(core::ptr::null_mut(), |v| Box::into_raw(Box::new(v)))
 }
-fn meeting_options(delta_ms: u64, active_ms: u64, max_rtt_ms: u64, idle_ms: u64) -> MeetingOptions {
-    let link = LinkOptions { delta_ms, active_ms, max_rtt_us: (max_rtt_ms > 0).then(|| max_rtt_ms.saturating_mul(1000)) };
-    MeetingOptions { link, idle_ms: (idle_ms > 0).then_some(idle_ms) }
+fn meeting_options(delta_ms: u64, active_ms: u64, max_rtt_ms: u64, idle_ms: u64) -> Result<MeetingOptions, E> {
+    Ok(MeetingOptions { link: link_options(delta_ms, active_ms, max_rtt_ms)?, idle_ms: Some(span(idle_ms)?).filter(|m| *m > 0) })
 }
 /// # Safety
 /// See [`osf_new_key`]. Free the result with [`osf_meeting_free`].
 #[no_mangle]
 pub unsafe extern "C" fn osf_meeting_request(key: *const c_char, me: *const c_char, peer: *const c_char, act: *const c_char, data: *const u8, len: usize,
     delta_ms: u64, active_ms: u64, max_rtt_ms: u64, idle_ms: u64) -> *mut Meeting {
-    boxed(|| Ok(Meeting::request(&Key::parse(s(key)?)?, s(me)?, s(peer)?, s(act)?, bytes(data, len)?, meeting_options(delta_ms, active_ms, max_rtt_ms, idle_ms))?))
+    boxed(|| Ok(Meeting::request(&Key::parse(s(key)?)?, s(me)?, s(peer)?, s(act)?, bytes(data, len)?, meeting_options(delta_ms, active_ms, max_rtt_ms, idle_ms)?)?))
 }
 /// # Safety
 /// See [`osf_new_key`]. `allowed` has `count` strings. Free the result with [`osf_meeting_free`].
@@ -163,7 +167,7 @@ pub unsafe extern "C" fn osf_meeting_accept(key: *const c_char, me: *const c_cha
     boxed(|| {
         if allowed.is_null() && count > 0 { return Err(E(BAD_ARG)) }
         let acts = (0..count).map(|i| s(*allowed.add(i))).collect::<Result<Vec<_>, _>>()?;
-        Ok(Meeting::accept(&Key::parse(s(key)?)?, s(me)?, s(peer)?, &acts, meeting_options(delta_ms, active_ms, max_rtt_ms, idle_ms))?)
+        Ok(Meeting::accept(&Key::parse(s(key)?)?, s(me)?, s(peer)?, &acts, meeting_options(delta_ms, active_ms, max_rtt_ms, idle_ms)?)?)
     })
 }
 unsafe fn met<'a>(m: *mut Meeting) -> Result<&'a mut Meeting, E> { m.as_mut().ok_or(E(BAD_ARG)) }
@@ -352,7 +356,7 @@ unsafe fn visitor<'a>(v: *const Visitor) -> Result<&'a Visitor, E> { v.as_ref().
 #[no_mangle]
 pub unsafe extern "C" fn osf_visitor_meeting(v: *const Visitor, key: *const c_char, me: *const c_char, owner: *const c_char,
     delta_ms: u64, active_ms: u64, max_rtt_ms: u64, idle_ms: u64) -> *mut Meeting {
-    boxed(|| Ok(visitor(v)?.meeting(&Key::parse(s(key)?)?, s(me)?, s(owner)?, meeting_options(delta_ms, active_ms, max_rtt_ms, idle_ms))?))
+    boxed(|| Ok(visitor(v)?.meeting(&Key::parse(s(key)?)?, s(me)?, s(owner)?, meeting_options(delta_ms, active_ms, max_rtt_ms, idle_ms)?)?))
 }
 /// # Safety
 /// See [`osf_visitor_meeting`].

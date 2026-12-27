@@ -34,7 +34,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -409,6 +411,8 @@ func CanonicalTx(tx any) (string, error) {
 	return sb.String(), err
 }
 
+var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]{1,3})?$`)
+
 var errNotJSON = errors.New("osf: not JSON data: use maps, slices, strings, whole numbers and booleans")
 
 func canonical(sb *strings.Builder, v reflect.Value, depth int) error {
@@ -426,11 +430,14 @@ func canonical(sb *strings.Builder, v reflect.Value, depth int) error {
 		if i, err := strconv.ParseInt(string(n), 10, 64); err == nil {
 			return integer(sb, i)
 		}
-		f, err := strconv.ParseFloat(string(n), 64)
-		if err != nil {
+		if len(n) > 1000 || !jsonNumber.MatchString(string(n)) { // the pattern also keeps the exponent small
 			return errNotJSON
 		}
-		v = reflect.ValueOf(f)
+		r, _ := new(big.Rat).SetString(string(n)) // exact: a float would round 499.99999999999999999 to 500
+		if r == nil || !r.IsInt() || !r.Num().IsInt64() {
+			return integer(sb, maxT+1)
+		}
+		return integer(sb, r.Num().Int64())
 	}
 	switch v.Kind() {
 	case reflect.Bool:

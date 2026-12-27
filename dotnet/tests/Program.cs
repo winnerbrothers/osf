@@ -266,9 +266,10 @@ async Task Tx()
     Ok(Osf.CanonicalTx(new { a = 5.0, b = 7m, c = JsonNode.Parse("[1,null]") }) == "{\"a\":5,\"b\":7,\"c\":[1,null]}", "whole numbers and JSON nodes");
     Ok(Osf.CanonicalTx(new { a = Enumerable.Range(0, 2).Select(i => i), b = new JsonObject { ["y"] = 2, ["x"] = JsonValue.Create("t") } }) == "{\"a\":[0,1],\"b\":{\"x\":\"t\",\"y\":2}}" && !Osf.Verify(key, "\ud800", s), "nodes made in code");
     static IEnumerable<int> Two() { yield return 1; yield return 2; }
+    IDictionary<string, object?> expando = new System.Dynamic.ExpandoObject(); expando["z"] = 1;
     IReadOnlyList<int> made = [1, 2]; IEnumerable<string> words = ["a", "b"];
     Ok(Osf.CanonicalTx(new { a = made, b = words, c = Two(), d = new HashSet<int> { 1 }, e = new System.Collections.ObjectModel.ReadOnlyCollection<int>([3]), f = new[] { 2, 1 }.Order(), g = Array.Empty<int>(), h = new System.Collections.Hashtable { ["x"] = 1 },
-        i = System.Collections.Immutable.ImmutableArray.Create(1), j = new Dictionary<string, int> { ["k"] = 1 }.Keys }) == """{"a":[1,2],"b":["a","b"],"c":[1,2],"d":[1],"e":[3],"f":[1,2],"g":[],"h":{"x":1},"i":[1],"j":["k"]}""", "collections of .NET and of the compiler");
+        i = System.Collections.Immutable.ImmutableArray.Create(1), j = new Dictionary<string, int> { ["k"] = 1 }.Keys, k = expando, l = new ArraySegment<int>([1, 2, 3], 1, 1) }) == """{"a":[1,2],"b":["a","b"],"c":[1,2],"d":[1],"e":[3],"f":[1,2],"g":[],"h":{"x":1},"i":[1],"j":["k"],"k":{"z":1},"l":[2]}""", "collections of .NET and of the compiler");
     foreach (var make in new Func<object>[] { () => Link.Connect(key, "a", "b", maxRttMs: double.NaN), () => Link.Accept(key, "a", "b", maxRttMs: -1), () => Meeting.Request(key, "a", "b", "x", "", idleMs: -1), () => Meeting.Accept(key, "a", "b", ["x"], idleMs: long.MaxValue), () => new TxVerifier(maxAgeMs: long.MaxValue), () => new TxVerifier(maxAgeMs: -1), () => new LoginServer(key, sessionTtlMs: long.MaxValue), () => Link.Connect(key, "a", "b", activeMs: long.MaxValue) })
         try { make(); Ok(false, "bad time"); } catch (ArgumentOutOfRangeException) { Ok(true, ""); }
     Ok(await Throws<Rejected>(() => Task.FromResult(Osf.DecryptText(key, Osf.Encrypt(key, new byte[] { 0xff })))), "bytes as text");

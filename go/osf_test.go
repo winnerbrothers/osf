@@ -280,7 +280,7 @@ func TestTransactions(t *testing.T) {
 	check(t, must(CanonicalTx(map[string][]uint8{})) == "{}" && must(CanonicalTx([]int(nil))) == "null", "typed containers")
 	loop := map[string]any{}
 	loop["loop"] = loop
-	for _, bad := range []any{1.5, int64(1 << 53), uint64(1 << 63), json.Number("1.5"), json.Number("x"), "\xff", []byte("x"), struct{ A int }{1},
+	for _, bad := range []any{1.5, int64(1 << 53), uint64(1 << 63), json.Number("1.5"), json.Number("x"), json.Number("499.99999999999999999"), json.Number("1e-400"), json.Number("1e999999999"), json.Number("0x10"), json.Number("1/1"), "\xff", []byte("x"), struct{ A int }{1},
 		map[int]int{1: 1}, func() {}, loop, []any{map[string]any{"\xff": 1}}} {
 		_, err := CanonicalTx(bad)
 		check(t, err != nil, "accepted a %T", bad)

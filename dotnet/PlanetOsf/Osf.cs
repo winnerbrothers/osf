@@ -318,7 +318,8 @@ public static class Osf
         if (t.Assembly.GetName().Name is not { } a || !(a.StartsWith("System.", StringComparison.Ordinal) || a is "mscorlib")) return false;
         return t.Namespace switch
         {
-            "System.Collections" or "System.Collections.Generic" or "System.Collections.ObjectModel" or "System.Collections.Concurrent" or "System.Collections.Immutable" or "System.Collections.Frozen" => true,
+            "System.Collections" or "System.Collections.Generic" or "System.Collections.ObjectModel" or "System.Collections.Concurrent" or "System.Collections.Immutable" or "System.Collections.Frozen" or "System.Dynamic" => true,
+            "System" => t.Name == "ArraySegment`1",
             "System.Collections.Specialized" => v is IDictionary or IList,
             "System.Linq" => !t.GetInterfaces().Any(i => i.IsGenericType && (i.GetGenericTypeDefinition() == typeof(IGrouping<,>) || i.GetGenericTypeDefinition() == typeof(ILookup<,>))),
             _ => false,

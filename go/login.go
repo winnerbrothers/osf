@@ -276,7 +276,7 @@ func (s *MemoryStore) Purge() error {
 // LoginServer checks logins and keeps sessions. Set the fields before the first use.
 type LoginServer struct {
 	Delta      time.Duration // oldest answer accepted, default 5 seconds
-	SessionTTL time.Duration // default 12 hours
+	SessionTTL time.Duration // default 12 hours; 0: until Logout, LogoutEverywhere, ReplaceKey or Remove
 	// Site is the address users connect to, e.g. "https://example.com". Set it: without it, a site that relays messages
 	// between a user and this server in real time can take over the login.
 	Site   string

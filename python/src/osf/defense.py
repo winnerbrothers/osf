@@ -25,7 +25,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
-from .core import Rejected, now_ms
+from .core import Rejected, now_ms, span
 from .link import Channel
 
 #: Freshness window (ms) presets. The window must exceed one-way delay plus clock error of the real link.
@@ -60,7 +60,7 @@ class CommandLink:
 
     def __init__(self, channel: Channel, *, beat_ms: int = 200, lost_after_ms: int = 1500,
                  on_lost: str = "hold", attack_threshold: int = 5):
-        self.ch, self.beat_ms, self.lost_after_ms = channel, beat_ms, lost_after_ms
+        self.ch, self.beat_ms, self.lost_after_ms = channel, span(beat_ms), span(lost_after_ms)
         self.on_lost, self.attack_threshold = on_lost, attack_threshold
         self._last = time.monotonic()
         self._good: deque = deque(maxlen=256)              # (arrival, seq)

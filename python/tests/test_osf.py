@@ -1,4 +1,5 @@
 """Behaviour of the library. Every security claim in the docs has a test here or in osf.attack."""
+import collections
 import io
 import json
 import os
@@ -7,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from http.cookies import SimpleCookie
 
 import _bootstrap  # noqa: F401
 import osf
@@ -382,6 +384,9 @@ class TestDefense(unittest.TestCase):
     def test_commands_jamming_attack_recovery(self):
         g, v = link.pair(osf.new_key(), "gcs", "uav")
         g = defense.CommandLink(g)
+        for bad in (float("nan"), -1, 2 ** 60):
+            with self.assertRaises(ValueError):
+                defense.CommandLink(v, lost_after_ms=bad)
         v = defense.CommandLink(v, beat_ms=20, lost_after_ms=150, on_lost="return_home")
         r = v.receive(g.command("waypoint", {"lat": 37.5}))
         self.assertEqual((r.accepted, r.name, r.args), (True, "waypoint", {"lat": 37.5}))
@@ -422,11 +427,16 @@ class TestCoinPairingHarness(unittest.TestCase):
         deep = []
         for _ in range(100_000):
             deep = [deep]
-        for bad in ({"amount": 1.5}, {"x": "\ud800"}, {"x": object()}, {"x": deep}, 1.5):
+        Pair = collections.namedtuple("Pair", "to amount")
+        for bad in ({"amount": 1.5}, {"x": "\ud800"}, {"x": object()}, {"x": deep}, 1.5, {"x": SimpleCookie("amount=5")}, collections.Counter("a"), {"x": Pair("a", 5)}):
             self.assertFalse(v.accept(k, bad, s))
         for age in (-1, 2 ** 60):
             with self.assertRaises(ValueError):
                 coin.TxVerifier(max_age_ms=age)
+        plain = collections.OrderedDict(b=(1, 2), a=collections.defaultdict(int, x=1))
+        self.assertEqual(coin.canonical_tx(plain), '{"a":{"x":1},"b":[1,2]}')
+        for token in (b"osfs.1.2.3", None, 5, [], "\ud800"):
+            self.assertFalse(osf.verify(k, "x", token) or coin.TxVerifier().accept(k, {"a": 1}, token))
         for bad in (-1, 2 ** 60, float("nan")):
             for make in (lambda: link.Link.connect(k, "a", "b", delta_ms=bad), lambda: link.Link.connect(k, "a", "b", active_ms=bad), lambda: link.Link.connect(k, "a", "b", max_rtt_ms=bad),
                          lambda: osf.LoginServer(k, session_ttl_ms=bad), lambda: osf.LoginServer(k, delta_ms=bad), lambda: osf.Meeting.request(k, "a", "b", "x", idle_ms=bad)):

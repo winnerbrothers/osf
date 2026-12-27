@@ -152,10 +152,13 @@ final class Json {
                 sep = ",";
             }
             b.append(']');
+        } else if (v instanceof java.util.Properties) {
+            throw new IllegalArgumentException("Properties may have defaults that would be left out: copy them to a map");
         } else if (v instanceof Map) {
             Map<String, Object> sorted = new TreeMap<>(Json::byCodePoint);
             for (Map.Entry<?, ?> e : ((Map<?, ?>) v).entrySet()) {
                 if (!(e.getKey() instanceof String)) throw new IllegalArgumentException("names must be strings");
+                if (sorted.containsKey(e.getKey())) throw new IllegalArgumentException("the same name appears twice");
                 sorted.put((String) e.getKey(), e.getValue());
             }
             String sep = "";

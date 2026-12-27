@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections import OrderedDict, defaultdict
 from typing import Any, Dict, Optional
 
 from .core import MAX_T, KeyLike, sign, span, verify
@@ -29,8 +30,13 @@ def canonical_tx(tx: Dict[str, Any]) -> str:
             raise ValueError("use integers (smallest unit) or strings for amounts, not floats")
         if isinstance(v, int) and abs(v) > MAX_T:
             raise ValueError("integer too large for JSON in other languages: use a string")
-        if isinstance(v, dict) and not all(isinstance(k, str) for k in v):
-            raise ValueError("names must be text")
+        if isinstance(v, dict):
+            if type(v) not in (dict, OrderedDict, defaultdict):      # such as a form with two values for one name
+                raise ValueError(f"{type(v).__name__} may hold more than its items: use dict")
+            if not all(isinstance(k, str) for k in v):
+                raise ValueError("names must be text")
+        elif isinstance(v, (list, tuple)) and type(v) not in (list, tuple):
+            raise ValueError(f"{type(v).__name__} may hold more than its elements: use list")
         for x in v.values() if isinstance(v, dict) else v if isinstance(v, (list, tuple)) else ():
             check(x)
     check(tx)
