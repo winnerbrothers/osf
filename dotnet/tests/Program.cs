@@ -254,6 +254,16 @@ async Task Tx()
     Ok(Osf.CanonicalTx(new { a = -5 }) == "{\"a\":-5}", "independent of the system language");
     foreach (var bad in new object[] { 0.5, 1e300, 9007199254740992, new { a = 1.5m }, JsonDocument.Parse("""{"a":1,"a":2}""").RootElement, JsonDocument.Parse("""["\ud800"]""").RootElement })
         try { Osf.CanonicalTx(bad); Ok(false, "accepted " + bad); } catch (ArgumentException) { Ok(true, ""); }
+    // a tuple, a class, bytes, half a surrogate pair, names that are not text: refused, never signed without a part of the contents
+    foreach (var bad in new object[] { (1, 2), new Uri("http://a.test"), DateTime.UnixEpoch, new byte[] { 1 }, "\ud800", new { a = "\udc00" }, new Dictionary<int, int> { [1] = 2 }, 0.5m, double.NaN })
+    {
+        try { Osf.CanonicalTx(bad); Ok(false, "accepted " + bad.GetType()); } catch (ArgumentException) { Ok(true, ""); }
+        Ok(!await v.AcceptAsync(key, bad, s), "not a transaction");
+    }
+    Ok(Osf.CanonicalTx(new { a = 5.0, b = 7m, c = JsonNode.Parse("[1,null]") }) == "{\"a\":5,\"b\":7,\"c\":[1,null]}", "whole numbers and JSON nodes");
+    foreach (var make in new Func<object>[] { () => new TxVerifier(maxAgeMs: long.MaxValue), () => new TxVerifier(maxAgeMs: -1), () => new LoginServer(key, sessionTtlMs: long.MaxValue), () => Link.Connect(key, "a", "b", activeMs: long.MaxValue) })
+        try { make(); Ok(false, "bad time"); } catch (ArgumentOutOfRangeException) { Ok(true, ""); }
+    Ok(await Throws<Rejected>(() => Task.FromResult(Osf.DecryptText(key, Osf.Encrypt(key, new byte[] { 0xff })))), "bytes as text");
 }
 
 (Link B, Link A) Pair(long deltaMs = 60_000, long activeMs = 3600_000) =>

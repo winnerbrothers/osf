@@ -225,7 +225,7 @@ func LoadStoragePlanet(key *Key, text string) (*StoragePlanet, error) {
 	if err != nil || len(p.id) != 16 || len(p.seed) != 32 {
 		return nil, errMalformed
 	}
-	p.start, p.left = time.Now(), time.Duration(p.born+p.life-nowMs())*time.Millisecond
+	p.start, p.left = time.Now(), time.Duration(min(p.born+p.life-nowMs(), math.MaxInt64/int64(time.Millisecond)))*time.Millisecond
 	if !p.Alive() {
 		return nil, &Rejected{"the planet is gone"}
 	}

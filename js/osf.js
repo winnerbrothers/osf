@@ -160,6 +160,7 @@ export async function sign(key, data, purpose = 'data', now = Date.now()) {
   return `osfs.${now}.${n}.` + await tag(key, now, n, purpose, await shaHex(data))
 }
 export async function verify(key, data, token, { purpose = 'data', maxAgeMs = null, now = Date.now() } = {}) {
+  if (maxAgeMs !== null) span(maxAgeMs)
   const k = await Key.parse(key), p = typeof token === 'string' ? token.split('.') : []
   if (p.length !== 4 || p[0] !== 'osfs') return false
   let t
@@ -286,6 +287,8 @@ export class MemoryStore {
   async purge() { const now = Date.now(); for (const [k, e] of this.#m) if (e.exp <= now) this.#m.delete(k) }
 }
 
+/** A time in milliseconds. Text would be joined to a number instead of added, and NaN would switch a limit off. */
+const span = v => { if (typeof v !== 'number' || !(v >= 0)) throw new TypeError('a time in milliseconds must be a number, 0 or more'); return v }
 /** A name both kinds of login accept. */
 const isName = (s, site) => typeof s === 'string' && /^[^|\n]{1,128}$/u.test(s) && s !== site
 const isNonce = s => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
@@ -296,7 +299,7 @@ export class LoginServer {
    *  @param o site: the address users connect to, e.g. 'https://example.com'. Set it: without it, a site that relays
    *  messages between a user and this server in real time can take over the login. */
   constructor(master, store = new MemoryStore(), { deltaMs = 5000, sessionTtlMs = 12 * 3600_000, site = '' } = {}) {
-    this.#site = site; this.#m = Key.parse(master); this.#m.catch(() => {}); this.#store = store; this.#delta = deltaMs; this.#ttl = sessionTtlMs
+    this.#site = site; this.#m = Key.parse(master); this.#m.catch(() => {}); this.#store = store; this.#delta = span(deltaMs); this.#ttl = span(sessionTtlMs)
   }
   /** Create a user. Returns the key text; deliver it once over HTTPS. */
   async enroll(user, keyText = newKey()) {
@@ -378,27 +381,37 @@ export class LoginServer {
 // Transactions
 // ---------------------------------------------------------------------------
 
+const whole = s => { if (/\p{Surrogate}/u.test(s)) throw new TypeError('text with half a character') }
 const byCodePoint = (a, b) => {
   const x = [...a], y = [...b]
   for (let i = 0; i < x.length && i < y.length; i++) if (x[i] !== y[i]) return x[i].codePointAt(0) - y[i].codePointAt(0)
   return x.length - y.length
 }
+/** Plain JSON data only: a Date, a Map or an object of a class would be signed without its contents. */
 export function canonicalTx(v) {
   if (typeof v === 'number' && !Number.isSafeInteger(v)) throw new TypeError('use integers (smallest unit) or strings for amounts')
   if (v === null || typeof v !== 'object') {
     if (!['string', 'number', 'boolean'].includes(typeof v) && v !== null) throw new TypeError('not JSON data')
+    if (typeof v === 'string') whole(v)
     return JSON.stringify(Object.is(v, -0) ? 0 : v)
   }
-  if (Array.isArray(v)) return `[${v.map(canonicalTx).join(',')}]`
+  if (Array.isArray(v)) return `[${Array.from(v, x => canonicalTx(x)).join(',')}]`
+  const p = Object.getPrototypeOf(v)
+  if (p !== null && Object.getPrototypeOf(p) !== null) throw new TypeError('not JSON data')
+  Object.keys(v).forEach(whole)
   return `{${Object.keys(v).sort(byCodePoint).map(k => `${JSON.stringify(k)}:${canonicalTx(v[k])}`).join(',')}}`
 }
 export const signTx = (key, tx) => sign(key, canonicalTx(tx), 'tx')
 export class TxVerifier {
-  constructor(store = new MemoryStore(), maxAgeMs = 60_000) { this.store = store; this.maxAgeMs = maxAgeMs }
-  /** Accepts each signed transaction once. */
+  #purge = 0
+  constructor(store = new MemoryStore(), maxAgeMs = 60_000) { this.store = store; this.maxAgeMs = span(maxAgeMs) }
+  /** Accepts each signed transaction once. False also for data that cannot be a transaction, such as an amount with a decimal point. */
   async accept(key, tx, token) {
-    return await verify(key, canonicalTx(tx), token, { purpose: 'tx', maxAgeMs: this.maxAgeMs })
-      && this.store.add('tx', await shaHex(token), '1', this.maxAgeMs * 2 + 2000)
+    let s
+    try { s = canonicalTx(tx) } catch { return false }                     // TypeError, or RangeError for data nested too deeply
+    if (!await verify(key, s, token, { purpose: 'tx', maxAgeMs: this.maxAgeMs })) return false
+    if (Date.now() >= this.#purge) { this.#purge = Date.now() + 60_000; await this.store.purge() }
+    return this.store.add('tx', await shaHex(token), '1', this.maxAgeMs * 2 + 2000)
   }
 }
 
@@ -500,6 +513,7 @@ export class Link {
   constructor(key, me, peer, ini, { deltaMs = 2000, activeMs = 3600_000, maxRttMs = null } = {}) {
     for (const id of [me, peer]) if (typeof id !== 'string' || !/^[^|\n]{1,128}$/u.test(id)) throw new TypeError('bad device id')
     if (me === peer) throw new TypeError('the two device ids must differ')
+    span(deltaMs); span(activeMs); if (maxRttMs !== null) span(maxRttMs)
     this.#k = Key.parse(key); this.#k.catch(() => {})
     Object.assign(this, { me, peer, ini, deltaMs, activeMs, maxRttMs })
   }
@@ -646,7 +660,7 @@ export class Meeting {
   ready = false; planets = null
   /** For the program that uses it. */
   note = null
-  constructor(link, act, data, allowed, idleMs) { this.#link = link; this.peer = link.peer; this.act = act; this.data = data; this.#allowed = allowed; this.#idle = idleMs }
+  constructor(link, act, data, allowed, idleMs) { this.#link = link; this.peer = link.peer; this.act = act; this.data = data; this.#allowed = allowed; this.#idle = idleMs === null ? null : span(idleMs) }
 
   static request(key, me, peer, act, data = '', { idleMs = 60_000, ...opt } = {}) {
     const n = te.encode(act).length

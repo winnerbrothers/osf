@@ -7,7 +7,7 @@
 //! Meeting (spec section 10): two planets made for one act, gone when the act is done.
 use crate::core_::*;
 use crate::link::{Channel, Link, LinkOptions};
-use alloc::{string::{String, ToString}, vec::Vec};
+use alloc::{boxed::Box, string::{String, ToString}, vec::Vec};
 
 const DATA: u8 = 0;
 const ACT: u8 = 1;
@@ -43,7 +43,8 @@ impl Default for MeetingOptions { fn default() -> Self { MeetingOptions { link: 
 /// # }
 /// ```
 pub struct Meeting {
-    link: Option<Link>, ch: Option<Channel>, allowed: Option<Vec<String>>, peer: String, act: String, data: Vec<u8>,
+    // Boxed: moving them would leave a copy of the keys behind.
+    link: Option<Box<Link>>, ch: Option<Box<Channel>>, allowed: Option<Vec<String>>, peer: String, act: String, data: Vec<u8>,
     idle_us: Option<u64>, heard: u64, ready: bool, planets: Option<[String; 2]>,
 }
 
@@ -58,7 +59,7 @@ impl Meeting {
         Ok(Self::new(Link::accept(key, me, peer, o.link)?, Some(allowed.iter().map(|a| a.to_string()).collect()), peer, "", b"", o))
     }
     fn new(link: Link, allowed: Option<Vec<String>>, peer: &str, act: &str, data: &[u8], o: MeetingOptions) -> Meeting {
-        Meeting { link: Some(link), ch: None, allowed, peer: peer.into(), act: act.into(), data: data.into(), idle_us: o.idle_ms.map(|m| m.saturating_mul(1000)),
+        Meeting { link: Some(Box::new(link)), ch: None, allowed, peer: peer.into(), act: act.into(), data: data.into(), idle_us: o.idle_ms.map(|m| m.saturating_mul(1000)),
             heard: 0, ready: false, planets: None }
     }
 
@@ -78,7 +79,8 @@ impl Meeting {
             Ok(out) => out,
         };
         if link.channel().is_none() { return Ok(out) }
-        self.ch = self.link.take().and_then(Link::into_channel);
+        self.ch = link.take_channel();
+        self.link = None;
         self.heard = now.mono_us;
         let ch = self.ch.as_mut().ok_or(Error::Dead)?;
         self.planets = Some(ch.planets().map(String::from));
@@ -139,10 +141,33 @@ impl Meeting {
     }
     fn open_channel(&mut self, now: Now) -> Result<&mut Channel> {
         if !self.alive(now) { return Err(Error::Dead) }
-        self.ch.as_mut().ok_or(Error::Dead)
+        self.ch.as_deref_mut().ok_or(Error::Dead)
     }
     fn working(&mut self, now: Now) -> Result<&mut Channel> {
         if !self.ready && (self.link.is_some() || self.ch.is_some()) { return Err(Error::Usage) }
         self.open_channel(now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The memory of an ended meeting holds none of its keys.
+    #[test]
+    fn end_leaves_no_keys() {
+        let bytes = |m: &Meeting| unsafe { core::slice::from_raw_parts(m as *const Meeting as *const core::mem::MaybeUninit<u8>, core::mem::size_of::<Meeting>()) }
+            .iter().map(|b| unsafe { core::ptr::read_volatile(b.as_ptr()) }).collect::<Vec<u8>>();
+        let (now, rng) = (crate::now, &mut crate::os_random);
+        let k = Key::generate(now(), rng);
+        let mut a = Meeting::accept(&k, "door", "phone", &["open"], Default::default()).unwrap();
+        let mut b = Meeting::request(&k, "phone", "door", "open", b"", Default::default()).unwrap();
+        let (mut m, mut on_a) = (Some(b.start(now(), rng).unwrap()), true);
+        while let Some(x) = m { m = if on_a { a.step(&x, now(), rng) } else { b.step(&x, now(), rng) }.unwrap(); on_a = !on_a }
+        for x in [&mut a, &mut b] {
+            let keys = x.ch.as_ref().unwrap().secrets();
+            x.end();
+            let all = bytes(x);
+            for k in keys { assert!(!all.windows(8).any(|w| k.windows(8).any(|v| v == w)), "a key is still there") }
+        }
     }
 }

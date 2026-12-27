@@ -320,8 +320,11 @@ final class PdoStore implements Store
 
     public function put(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): void
     {
-        $this->delete($kind, $id);
-        $this->add($kind, $id, $val, $ttlMs, $grp);
+        // One statement: between a DELETE and an INSERT somebody else could add an entry of the same name.
+        $tail = $this->db->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? ' ON DUPLICATE KEY UPDATE grp=VALUES(grp), val=VALUES(val), exp=VALUES(exp)'
+            : ' ON CONFLICT (kind,id) DO UPDATE SET grp=excluded.grp, val=excluded.val, exp=excluded.exp';
+        $this->run('INSERT INTO {t} (kind,id,grp,val,exp) VALUES (?,?,?,?,?)' . $tail, [$kind, $id, $grp, $val, $ttlMs === null ? 0 : now_ms() + $ttlMs]);
     }
 
     public function add(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): bool
@@ -374,11 +377,22 @@ final class FileStore implements Store
 
     private function path(string $kind, string $id): string { return "{$this->dir}/{$kind}-" . hash('sha256', $id); }
 
-    private function load(string $file): ?array
+    private function read(string $file): ?array
     {
         $s = @file_get_contents($file);
         $d = $s === false ? null : json_decode($s, true);
-        return is_array($d) && ($d[0] === 0 || $d[0] > now_ms()) ? $d : null;
+        return is_array($d) ? $d : null;
+    }
+
+    private function load(string $file): ?array { $d = $this->read($file); return $d === null || $this->over($d) ? null : $d; }
+
+    /** Only an entry that could be read is known to be over: a read error must not delete anything. */
+    private function over(?array $d): bool { return $d !== null && $d[0] !== 0 && $d[0] <= now_ms(); }
+
+    /** @return string[] glob() would take [, * and ? in the directory's own name as a pattern */
+    private function files(string $prefix): array
+    {
+        return array_map(fn(string $n) => "{$this->dir}/{$n}", array_filter(@scandir($this->dir) ?: [], fn(string $n) => str_starts_with($n, $prefix)));
     }
 
     private function temp(string $val, ?int $ttlMs, string $grp): string
@@ -392,13 +406,26 @@ final class FileStore implements Store
 
     public function put(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): void
     {
-        rename($this->temp($val, $ttlMs, $grp), $this->path($kind, $id));
+        $tmp = $this->temp($val, $ttlMs, $grp);
+        for ($i = 0; !@rename($tmp, $this->path($kind, $id)); $i++) {
+            if ($i === 20) { @unlink($tmp); throw new OsfException('write error'); }
+            usleep(10_000);                          // Windows: another request is reading the file
+        }
     }
 
     public function add(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): bool
     {
         $f = $this->path($kind, $id);
-        if (is_file($f) && $this->load($f) === null) @unlink($f);
+        if (is_file($f)) {
+            $old = "{$this->dir}/tmp-" . bin2hex(random_bytes(12));
+            if (!$this->over($this->read($f))) return false;
+            if (@rename($f, $old)) {
+                $live = !$this->over($this->read($old));      // somebody else has renewed it meanwhile
+                if ($live) @link($old, $f);
+                unlink($old);
+                if ($live) return false;
+            }
+        }
         $tmp = $this->temp($val, $ttlMs, $grp);
         $ok = @link($tmp, $f);                       // atomic: fails if the name exists
         unlink($tmp);
@@ -421,7 +448,7 @@ final class FileStore implements Store
     public function deleteGroup(string $kind, string $grp): int
     {
         $n = 0;
-        foreach (glob("{$this->dir}/{$kind}-*") ?: [] as $f) {
+        foreach ($this->files("{$kind}-") as $f) {
             if (($this->load($f)[1] ?? null) === $grp && @unlink($f)) $n++;
         }
         return $n;
@@ -431,8 +458,9 @@ final class FileStore implements Store
     {
         if (random_int(1, 50) !== 1) return 0;       // scanning a directory is slow; do it now and then
         $n = 0;
-        foreach (glob("{$this->dir}/*-*") ?: [] as $f) {
-            if ((str_contains($f, '/tmp-') ? filemtime($f) < time() - 3600 : $this->load($f) === null) && @unlink($f)) $n++;
+        foreach ($this->files('') as $f) {
+            if (!is_file($f)) continue;
+            if ((str_starts_with(basename($f), 'tmp-') ? @filemtime($f) < time() - 3600 : $this->over($this->read($f))) && @unlink($f)) $n++;
         }
         return $n;
     }
@@ -442,6 +470,8 @@ final class FileStore implements Store
 // Passwordless mutual login (spec section 8)
 // ---------------------------------------------------------------------------
 
+/** A time in milliseconds. */
+function span(int $ms): int { return $ms >= 0 && $ms <= MAX_T ? $ms : throw new \InvalidArgumentException('a time has 0 to 2^53-1 milliseconds'); }
 function uid(string $user): string { return hash('sha256', $user); }
 function is_nonce(mixed $s): bool { return is_string($s) && preg_match('/^[0-9a-f]{64}$/D', $s) === 1; }
 
@@ -457,7 +487,7 @@ final class LoginServer
         #[\SensitiveParameter] Key|string $master, private readonly Store $store,
         private readonly int $deltaMs = 5000, private readonly int $sessionTtlMs = 43200000,
         private readonly string $site = '',
-    ) { $this->m = Key::of($master); }
+    ) { $this->m = Key::of($master); span($deltaMs); span($sessionTtlMs); }
 
     /** Create a user. Returns the key; deliver it once over a protected channel (HTTPS). */
     public function enroll(string $user, #[\SensitiveParameter] Key|string|null $key = null): string
@@ -540,7 +570,7 @@ final class LoginServer
     {
         if ($m->act() !== 'login' || !$this->holds($m)) return null;
         $token = bin2hex(random_bytes(32));                      // only its hash is stored
-        $this->store->put('sess', uid($token), $m->note[0], $this->sessionTtlMs, uid($m->note[0]));
+        $this->store->put('sess', uid($token), json_encode($m->note[0], JSON_THROW_ON_ERROR), $this->sessionTtlMs, uid($m->note[0]));    // ASCII, whatever the character set of the table
         if (!$this->holds($m)) { $this->logout($token); return null; }     // key replaced or user removed meanwhile
         return $token;
     }
@@ -569,7 +599,7 @@ final class LoginServer
         if ($key === null || $answer['time'] < $ts || $age < -1000 || $age > $this->deltaMs) return null;
         if (!verify_tag($key, $answer['time'], $cn, $answer['tag'] ?? null, 'login-c', uid($user) . "|{$answer['id']}|{$sn}|{$this->site}")) return null;
         $token = bin2hex(random_bytes(32));                      // only its hash is stored
-        $this->store->put('sess', uid($token), $user, $this->sessionTtlMs, uid($user));
+        $this->store->put('sess', uid($token), json_encode($user, JSON_THROW_ON_ERROR), $this->sessionTtlMs, uid($user));
         if ($this->store->get('user', uid($user)) !== $enrolled) {   // key replaced or user removed meanwhile
             $this->logout($token);
             return null;
@@ -577,7 +607,12 @@ final class LoginServer
         return $token;
     }
 
-    public function whoami(mixed $token): ?string { return is_nonce($token) ? $this->store->get('sess', uid($token)) : null; }
+    public function whoami(mixed $token): ?string
+    {
+        $user = is_nonce($token) ? json_decode($this->store->get('sess', uid($token)) ?? 'null') : null;
+        return is_string($user) ? $user : null;
+    }
+
     public function logout(mixed $token): bool { return is_nonce($token) && $this->store->delete('sess', uid($token)); }
     public function logoutEverywhere(string $user): int { return $this->store->deleteGroup('sess', uid($user)); }
 }
@@ -613,12 +648,19 @@ final class LoginClient
 // Transactions
 // ---------------------------------------------------------------------------
 
-/** Sorted keys, no spaces; amounts must be integers or strings. */
-function canonical_tx(array $tx): string
+/** Sorted keys, no spaces; amounts must be integers or strings. For a transaction that arrives as JSON use json_decode($s) without
+ *  `true`: an array cannot tell {} from [] and {"0":1} from [1]. */
+function canonical_tx(array|\stdClass $tx): string
 {
     $norm = function (mixed $v) use (&$norm): mixed {
         if (is_float($v)) throw new \InvalidArgumentException('use integers (smallest unit) or strings for amounts, not floats');
         if (is_int($v) && abs($v) > MAX_T) throw new \InvalidArgumentException('integer too large for JSON in other languages: use a string');
+        if ($v instanceof \stdClass) {
+            $a = (array) $v;
+            ksort($a, SORT_STRING);
+            return (object) array_map($norm, $a);
+        }
+        if (is_object($v)) throw new \InvalidArgumentException('only arrays and stdClass objects can be signed');
         if (!is_array($v)) return $v;
         if (!array_is_list($v)) ksort($v, SORT_STRING);
         return array_map($norm, $v);
@@ -628,13 +670,17 @@ function canonical_tx(array $tx): string
 
 final class TxVerifier
 {
-    public function __construct(private readonly Store $store, private readonly int $maxAgeMs = 60000) {}
+    private int $purge = 0;
 
-    /** Accepts each signed transaction once. */
-    public function accept(#[\SensitiveParameter] Key|string $key, array $tx, string $token): bool
+    public function __construct(private readonly Store $store, private readonly int $maxAgeMs = 60000) { span($maxAgeMs); }
+
+    /** Accepts each signed transaction once. False also for data that cannot be a transaction, such as an amount with a decimal point. */
+    public function accept(#[\SensitiveParameter] Key|string $key, array|\stdClass $tx, string $token): bool
     {
-        return verify($key, canonical_tx($tx), $token, 'tx', $this->maxAgeMs)
-            && $this->store->add('tx', hash('sha256', $token), '1', $this->maxAgeMs * 2 + 2000);
+        try { $s = canonical_tx($tx); } catch (\InvalidArgumentException|\JsonException) { return false; }
+        if (!verify($key, $s, $token, 'tx', $this->maxAgeMs)) return false;
+        if (time() >= $this->purge) { $this->purge = time() + 60; $this->store->purge(); }
+        return $this->store->add('tx', hash('sha256', $token), '1', $this->maxAgeMs * 2 + 2000);
     }
 }
 
@@ -643,9 +689,17 @@ final class TxVerifier
 // PHP has no ML-KEM yet, so peers in other languages must also choose suite "X25519".
 // ---------------------------------------------------------------------------
 
+/** Keeps keys out of var_dump() and print_r(), and out of files made with serialize(), such as PHP sessions. */
+trait Hidden
+{
+    public function __debugInfo(): array { return []; }
+    public function __serialize(): array { return Key::$freezing ? get_object_vars($this) : throw new OsfException('it holds secret keys'); }
+}
+
 /** A planet token made for one connection (patent: 플래닛 토큰). All angles are 8-byte strings. */
 final class PlanetToken
 {
+    use Hidden;
     public function __construct(
         public readonly string $addr, public readonly int $t1, private readonly string $lon, private readonly string $lat,
         private readonly string $az, private readonly string $wh, private readonly string $wv,
@@ -718,6 +772,7 @@ final class PlanetToken
 /** Established channel. Losing or reordering frames is harmless. */
 final class Channel
 {
+    use Hidden;
     private const WINDOW = 1024;
     private int $seq = 0;
     private int $hi = -1;
@@ -778,6 +833,7 @@ final class Channel
 /** Handshake: connect()->hello(), then pass messages through step() until it returns null. */
 final class Link
 {
+    use Hidden;
     private const SUITE = 'X25519';
     private int $n = 0;
     private bool $dead = false;
@@ -802,12 +858,12 @@ final class Link
 
     public static function connect(#[\SensitiveParameter] Key|string $key, string $me, string $peer, int $deltaMs = 2000, int $activeMs = 3600000, ?float $maxRttMs = null): self
     {
-        return new self(Key::of($key), $me, $peer, true, $deltaMs, $activeMs, $maxRttMs);
+        return new self(Key::of($key), $me, $peer, true, span($deltaMs), span($activeMs), $maxRttMs);
     }
 
     public static function accept(#[\SensitiveParameter] Key|string $key, string $me, string $peer, int $deltaMs = 2000, int $activeMs = 3600000, ?float $maxRttMs = null): self
     {
-        return new self(Key::of($key), $me, $peer, false, $deltaMs, $activeMs, $maxRttMs);
+        return new self(Key::of($key), $me, $peer, false, span($deltaMs), span($activeMs), $maxRttMs);
     }
 
     public function hello(): string
@@ -999,6 +1055,7 @@ final class Link
  */
 final class Meeting
 {
+    use Hidden;
     private const DATA = 0, ACT = 1, FINAL = 2;
     /** For the program that uses it. */
     public mixed $note = null;

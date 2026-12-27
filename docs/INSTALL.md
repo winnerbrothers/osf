@@ -90,7 +90,7 @@ CI compiles it for `thumbv7em-none-eabihf` (Cortex-M4F). It has not been run on 
 
 ```bash
 git clone https://github.com/winnerbrothers/osf && cd osf/rust      # main; published version: git clone -b v0.3.2 ...
-cargo build --release                             # target/release/libosf_core.a and .so / .dll
+cargo rustc --lib --release --crate-type staticlib,cdylib     # target/release/libosf_core.a and .so / .dll
 cc ../examples/c/hello.c target/release/libosf_core.a -lpthread -ldl -lm -o hello && ./hello
 cc ../examples/c/meeting.c target/release/libosf_core.a -lpthread -ldl -lm -o meeting && ./meeting      # main
 ```

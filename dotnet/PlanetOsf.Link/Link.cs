@@ -87,15 +87,15 @@ public sealed class Channel
     private const int Window = 1024;
     private const long MaxFrames = 1L << 32;
     private readonly object _sending = new(), _receiving = new();
-    private readonly double _base, _mono = Bits.Mono();
+    private readonly double _offset;
     private readonly HashSet<long> _seen = [];
     private byte[]? _tk, _rk;
     private PlanetToken? _tt, _rt;
     private long _seq, _hi = -1;
 
-    internal Channel(byte[] tk, byte[] rk, PlanetToken tt, PlanetToken rt, long start, long deltaMs, long expires, string session)
+    internal Channel(byte[] tk, byte[] rk, PlanetToken tt, PlanetToken rt, double offset, long deltaMs, long expires, string session)
     {
-        (_tk, _rk, _tt, _rt, _base) = (tk, rk, tt, rt, start);
+        (_tk, _rk, _tt, _rt, _offset) = (tk, rk, tt, rt, offset);
         (DeltaMs, Expires, Session) = (deltaMs, expires, session);
     }
 
@@ -106,7 +106,7 @@ public sealed class Channel
     /// <summary>The same on both sides; safe to log.</summary>
     public string Session { get; }
     /// <summary>Link time: the accepting side's clock, Unix milliseconds.</summary>
-    public long Time() => (long)(_base + Bits.Mono() - _mono);
+    public long Time() => (long)(_offset + Bits.Mono());
 
     /// <summary>One frame from its parts (spec section 9). Applications use <see cref="Seal(ReadOnlySpan{byte}, byte)"/>.</summary>
     public static byte[] Frame(byte[] directionKey, PlanetToken token, byte type, long seq, long t, ReadOnlySpan<byte> data)
@@ -137,7 +137,7 @@ public sealed class Channel
     /// <summary>Throws <see cref="Rejected"/> with reason malformed, expired, stale, replay or forged.</summary>
     public byte[] Open(ReadOnlySpan<byte> frame) => OpenTyped(frame).Data;
     /// <summary><see cref="Open"/> for messages that are text.</summary>
-    public string OpenText(ReadOnlySpan<byte> frame) => Encoding.UTF8.GetString(Open(frame));
+    public string OpenText(ReadOnlySpan<byte> frame) => Bits.StrictText(Open(frame));
     /// <inheritdoc cref="Open"/>
     public (byte Type, byte[] Data) OpenTyped(ReadOnlySpan<byte> frame)
     {
@@ -200,7 +200,7 @@ public sealed class Link
     private bool _dead;
     private double _start;
 
-    internal static bool ValidId(string? id) => !string.IsNullOrEmpty(id) && !id.Contains('|') && !id.Contains('\n') && id.EnumerateRunes().Count() <= 128;
+    internal static bool ValidId(string? id) => !string.IsNullOrEmpty(id) && !id.Contains('|') && !id.Contains('\n') && Bits.IsText(id) && id.EnumerateRunes().Count() <= 128;
 
     private Link(Key key, string me, string peer, bool ini, long deltaMs, long activeMs, double? maxRttMs)
     {
@@ -209,7 +209,7 @@ public sealed class Link
                 throw new ArgumentException("bad device id");
         if (me == peer) throw new ArgumentException("the two device ids must differ");
         _k = key ?? throw new InvalidKey("not an osfk_ key");
-        (_me, _peer, _ini, _deltaMs, _activeMs, _maxRttMs) = (me, peer, ini, deltaMs, activeMs, maxRttMs);
+        (_me, _peer, _ini, _deltaMs, _activeMs, _maxRttMs) = (me, peer, ini, Bits.Span(deltaMs), Bits.Span(activeMs), maxRttMs);
     }
 
     /// <summary>The side that asks for the connection.</summary>
@@ -405,8 +405,9 @@ public sealed class Link
         var expires = Math.Min(t1.T1, t2.T1) + _activeMs;
         var id = Bits.Hex(th)[..16];
         Planets = (t1.Addr, t2.Addr);
-        Channel = _ini ? new Channel(kb, ka, t2, t1, LinkTime(), _deltaMs, expires, id)
-            : new Channel(ka, kb, t1, t2, LinkTime(), _deltaMs, expires, id);
+        var offset = _s.PeerT - _s.PeerM;                                    // a pause here cannot shift the clock
+        Channel = _ini ? new Channel(kb, ka, t2, t1, offset, _deltaMs, expires, id)
+            : new Channel(ka, kb, t1, t2, offset, _deltaMs, expires, id);
         _s.Wipe();
         _s = new();
     }

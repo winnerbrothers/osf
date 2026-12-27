@@ -240,6 +240,22 @@ public class OsfTest {
         ok(once(() -> bank.accept(k, new TreeMap<>(tx), t)) == 1 && !bank.accept(k, tx, t), "transaction once");
         String old = Key.parse(k).sign(Crypto.utf8(Osf.canonicalTx(tx)), "tx", System.currentTimeMillis() - 61_000);
         ok(!bank.accept(k, tx, old), "expired transaction");
+        for (Object bad : new Object[] {Map.of("amount", 1.5), Map.of("x", "\ud800"), new Object(), Map.of(1, 2)}) ok(!bank.accept(k, bad, t), "not a transaction");
+        Store st = Store.inMemory();
+        st.put("tx", "old", "1", 1, "");
+        int[] purged = {0};
+        Store counted = (Store) java.lang.reflect.Proxy.newProxyInstance(Store.class.getClassLoader(), new Class<?>[] {Store.class}, (p, m, a) -> {
+            if (m.getName().equals("purge")) purged[0]++;
+            return m.invoke(st, a);
+        });
+        TxVerifier v = new TxVerifier(counted, 1000);
+        for (int i = 0; i < 3; i++) ok(v.accept(k, Map.of("i", i), Osf.signTx(k, Map.of("i", i))), "accepted");
+        ok(purged[0] == 1, "old transactions are removed");
+        for (Runnable r : new Runnable[] {() -> new TxVerifier(st, Long.MAX_VALUE), () -> new LoginServer(k, st, 5000, Long.MAX_VALUE), () -> new LoginServer(k, st, -1, 1),
+            () -> Link.connect(k, "a", "b", new Link.Options().activeMs(Long.MAX_VALUE))}) {
+            try { r.run(); ok(false, "bad time"); } catch (IllegalArgumentException e) { ok(true, ""); }
+        }
+        try { Osf.decryptText(k, Osf.encrypt(k, new byte[] {(byte) 0xff})); ok(false, "bytes as text"); } catch (OsfException.Rejected e) { ok(true, ""); }
     }
 
     /** Waits on the wall clock, which virtual machines sometimes set back. */

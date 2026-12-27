@@ -7,10 +7,13 @@
 // requires a separate commercial license. See LICENSE-COMMERCIAL.md.
 // https://github.com/winnerbrothers/osf
 
+using System.Collections;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace PlanetOsf;
 
@@ -165,7 +168,7 @@ public static class Osf
         return Bits.Unseal(DataKey(key, t, salt), raw.AsSpan(0, 12), raw.AsSpan(12), Bits.Utf8($"osfe.{p[1]}.{p[2]}|{aad}"), "wrong key or altered data");
     }
     /// <summary><see cref="Decrypt"/> for data that was text.</summary>
-    public static string DecryptText(Key key, string? box, string aad = "") => Encoding.UTF8.GetString(Decrypt(key, box, aad));
+    public static string DecryptText(Key key, string? box, string aad = "") => Bits.StrictText(Decrypt(key, box, aad));
 
     private const int Chunk = 65536;
     private static readonly byte[] FileMagic = "OSFFILE\n"u8.ToArray();
@@ -255,47 +258,75 @@ public static class Osf
             Bits.Utf8($"osfl.{p[1]}.{p[2]}"), "wrong password or altered data"));
     }
 
-    /// <summary>One text per transaction: keys sorted, no spaces. Takes anonymous objects, dictionaries, lists and JSON elements.</summary>
-    /// <remarks>Amounts must be integers (smallest unit) or strings.</remarks>
+    /// <summary>One text per transaction: keys sorted, no spaces. Takes anonymous objects, dictionaries with text keys, lists, JSON
+    /// elements, text, whole numbers up to 2^53-1, booleans and null.</summary>
+    /// <remarks>Anything else is refused, because a tuple, a record or an object of a class could be signed without a part of its
+    /// contents. Amounts must be integers (smallest unit) or strings.</remarks>
+    /// <exception cref="ArgumentException">if it is not such data</exception>
     public static string CanonicalTx(object? tx)
     {
         var b = new StringBuilder();
-        try { Canonical(tx is JsonElement e ? e : JsonSerializer.SerializeToElement(tx), b); }
-        catch (InvalidOperationException) { throw new ArgumentException("not valid text"); }      // half of a surrogate pair
+        try { Canonical(tx, b, 0); }
+        catch (InvalidOperationException) { throw new ArgumentException("not valid text"); }      // half of a surrogate pair in a JsonElement
         return b.ToString();
     }
-    private static void Canonical(JsonElement v, StringBuilder b)
+    private static void Canonical(object? v, StringBuilder b, int depth)
     {
-        switch (v.ValueKind)
+        if (depth > 500) throw new ArgumentException("data is nested too deeply");
+        switch (v)
         {
-            case JsonValueKind.Null: b.Append("null"); break;
-            case JsonValueKind.True: b.Append("true"); break;
-            case JsonValueKind.False: b.Append("false"); break;
-            case JsonValueKind.String: b.Append(Bits.Quote(v.GetString()!)); break;
-            case JsonValueKind.Number:
-                if (!v.TryGetInt64(out var n) || n is < -Bits.MaxTime or > Bits.MaxTime)
-                    throw new ArgumentException("use integers (smallest unit) or strings for amounts");
-                b.Append(n.ToString(CultureInfo.InvariantCulture));
+            case null: b.Append("null"); break;
+            case bool x: b.Append(x ? "true" : "false"); break;
+            case string x: Text(x, b); break;
+            case sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal:
+                if (v is float or double && !double.IsFinite(Convert.ToDouble(v, CultureInfo.InvariantCulture))) throw new ArgumentException(OnlyWhole);
+                var n = v is ulong u ? u : v is decimal m ? m : v is float or double ? Whole(Convert.ToDouble(v, CultureInfo.InvariantCulture)) : Convert.ToInt64(v, CultureInfo.InvariantCulture);
+                if (n != decimal.Truncate(n) || n is < -Bits.MaxTime or > Bits.MaxTime) throw new ArgumentException(OnlyWhole);
+                b.Append(((long)n).ToString(CultureInfo.InvariantCulture));
                 break;
-            case JsonValueKind.Array:
-                b.Append('[');
-                foreach (var x in v.EnumerateArray()) { Canonical(x, b); b.Append(','); }
-                Close(b, ']');
+            case JsonElement { ValueKind: JsonValueKind.Null }: b.Append("null"); break;
+            case JsonElement { ValueKind: JsonValueKind.True }: b.Append("true"); break;
+            case JsonElement { ValueKind: JsonValueKind.False }: b.Append("false"); break;
+            case JsonElement { ValueKind: JsonValueKind.String } x: Text(x.GetString()!, b); break;
+            case JsonElement { ValueKind: JsonValueKind.Number } x: Canonical(x.TryGetInt64(out var l) ? l : throw new ArgumentException(OnlyWhole), b, depth); break;
+            case JsonElement { ValueKind: JsonValueKind.Array } x: List(x.EnumerateArray().Select(e => (object?)e), b, depth); break;
+            case JsonElement { ValueKind: JsonValueKind.Object } x: Members(x.EnumerateObject().Select(p => (p.Name, (object?)p.Value)), b, depth); break;
+            case JsonDocument x: Canonical(x.RootElement, b, depth); break;
+            case JsonNode x: Canonical(JsonSerializer.SerializeToElement(x), b, depth); break;
+            case IDictionary x: Members(x.Keys.Cast<object>().Select(k => (k as string ?? throw new ArgumentException("names must be text"), x[k])), b, depth); break;
+            case IEnumerable<KeyValuePair<string, object?>> x: Members(x.Select(p => (p.Key, p.Value)), b, depth); break;
+            case byte[]: throw new ArgumentException("bytes have no agreed JSON form: use text");
+            case IEnumerable x: List(x.Cast<object?>(), b, depth); break;
+            default:
+                var type = v.GetType();
+                if (!type.Name.Contains("AnonymousType", StringComparison.Ordinal) || !type.IsDefined(typeof(CompilerGeneratedAttribute), false))
+                    throw new ArgumentException($"not JSON data: {type.Name}. Use an anonymous object, a dictionary, a list, text, whole numbers and booleans");
+                Members(type.GetProperties().Select(p => (p.Name, p.GetValue(v))), b, depth);
                 break;
-            case JsonValueKind.Object:
-                b.Append('{');
-                string? last = null;
-                foreach (var x in v.EnumerateObject().OrderBy(x => Bits.Utf8(x.Name), ByteOrder))      // UTF-8 order = code point order
-                {
-                    if (x.Name == last) throw new ArgumentException("the same name appears twice");
-                    b.Append(Bits.Quote(last = x.Name)).Append(':');
-                    Canonical(x.Value, b);
-                    b.Append(',');
-                }
-                Close(b, '}');
-                break;
-            default: throw new ArgumentException("not JSON data");
         }
+    }
+    private const string OnlyWhole = "use integers (smallest unit) or strings for amounts";
+    private static decimal Whole(double d) => Math.Abs(d) <= Bits.MaxTime ? (decimal)d : throw new ArgumentException(OnlyWhole);
+    private static void Text(string s, StringBuilder b) => b.Append(Bits.IsText(s) ? Bits.Quote(s) : throw new ArgumentException("not valid text"));
+    private static void List(IEnumerable<object?> items, StringBuilder b, int depth)
+    {
+        b.Append('[');
+        foreach (var x in items) { Canonical(x, b, depth + 1); b.Append(','); }
+        Close(b, ']');
+    }
+    private static void Members(IEnumerable<(string Name, object? Value)> items, StringBuilder b, int depth)
+    {
+        b.Append('{');
+        string? last = null;
+        foreach (var (name, value) in items.OrderBy(x => Bits.Utf8(x.Name), ByteOrder))      // UTF-8 order = code point order
+        {
+            if (name == last) throw new ArgumentException("the same name appears twice");
+            Text(last = name, b);
+            b.Append(':');
+            Canonical(value, b, depth + 1);
+            b.Append(',');
+        }
+        Close(b, '}');
     }
     private static void Close(StringBuilder b, char end) { if (b[^1] == ',') b.Length--; b.Append(end); }
     private static readonly Comparer<byte[]> ByteOrder = Comparer<byte[]>.Create((x, y) => x.AsSpan().SequenceCompareTo(y));

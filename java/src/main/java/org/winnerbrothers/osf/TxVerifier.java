@@ -10,10 +10,13 @@
  */
 package org.winnerbrothers.osf;
 
+import java.util.concurrent.atomic.AtomicLong;
+
 /** Accepts each signed transaction once. It holds the same key as the signer. */
 public final class TxVerifier {
     private final Store store;
     private final long maxAgeMs;
+    private final AtomicLong nextPurge = new AtomicLong();
 
     /** In memory, for transactions up to one minute old. */
     public TxVerifier() { this(Store.inMemory(), 60_000); }
@@ -25,9 +28,18 @@ public final class TxVerifier {
     }
 
     /** @param tx see {@link Osf#canonicalTx}
-     *  @param token from {@link Osf#signTx} */
+     *  @param token from {@link Osf#signTx}
+     *  @return false also for data that cannot be a transaction, such as an amount with a decimal point */
     public boolean accept(String key, Object tx, String token) {
-        return Osf.verify(key, Osf.canonicalTx(tx), token, "tx", maxAgeMs)
-            && store.add("tx", Crypto.shaHex(token), "1", System.currentTimeMillis() + maxAgeMs * 2 + 2000, "");
+        String data;
+        try {
+            data = Osf.canonicalTx(tx);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        if (!Osf.verify(key, data, token, "tx", maxAgeMs)) return false;
+        long now = System.currentTimeMillis(), due = nextPurge.get();
+        if (now >= due && nextPurge.compareAndSet(due, now + 60_000)) store.purge();
+        return store.add("tx", Crypto.shaHex(token), "1", now + maxAgeMs * 2 + 2000, "");
     }
 }

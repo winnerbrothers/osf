@@ -17,6 +17,7 @@ export class Key {
   mac(msg: Data): Promise<Uint8Array>
   fingerprint(): Promise<string>
   state(t: number): Promise<string>
+  stateKey(t: number): Promise<Uint8Array>
   planet(dev?: string): Promise<PlanetPosition>
 }
 export function newKey(): string
@@ -42,7 +43,7 @@ export class LoginClient {
   /** site: the address this program is connected to, e.g. location.origin. login() uses the origin of its URL. */
   constructor(user: string, key: string | Key, opt?: { site?: string })
   start(): LoginStart
-  answer(h: LoginChallenge): Promise<LoginAnswer>
+  answer(h: LoginChallenge, site?: string): Promise<LoginAnswer>
   login(challengeUrl: string, loginUrl: string, init?: RequestInit): Promise<unknown>
 }
 export interface Store {

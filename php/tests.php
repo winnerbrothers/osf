@@ -28,7 +28,10 @@ foreach ($kat['frames'] as $i => $v) {
     $f = Channel::frame(hex2bin($v['dirKey']), PlanetToken::parse($v['token']), $v['type'], $v['seq'], $v['t'], hex2bin($v['dataHex']));
     ok(bin2hex($f) === $v['frame'], "frame $i");
 }
-foreach ($kat['tx'] as $i => $v) ok(OSF\canonical_tx($v['tx']) === $v['canonical'], "tx $i");
+foreach (json_decode(file_get_contents(__DIR__ . '/../kat/vectors.json'))->tx as $i => $v) ok(OSF\canonical_tx($v->tx) === $v->canonical, "tx $i");
+foreach ([['a' => new DateTime()], ['a' => (object) ['b' => 1.5]], ['a' => 2 ** 60], ["a\xff" => 1]] as $i => $v) {
+    try { OSF\canonical_tx($v); ok(false, "bad tx $i"); } catch (InvalidArgumentException|JsonException) { ok(true, ''); }
+}
 
 $k = osf_new_key();
 foreach (['', '안녕 🌍', random_bytes(70000)] as $m) ok(osf_decrypt($k, osf_encrypt($k, $m, 'a'), 'a') === $m, 'roundtrip');
@@ -127,6 +130,31 @@ foreach ($stores as $name => $st) {
     $v = new OSF\TxVerifier($st);
     $s = osf_sign($uk, OSF\canonical_tx(['to' => '김좌진', 'amount' => 5]), 'tx');
     ok($v->accept($uk, ['amount' => 5, 'to' => '김좌진'], $s) && !$v->accept($uk, ['amount' => 5, 'to' => '김좌진'], $s), "$name tx once");
+    foreach ([['amount' => 1.5], ["x\xff" => 1], ['at' => new DateTime()]] as $bad) ok($v->accept($uk, $bad, $s) === false, "$name not a transaction");
+    $tok = null; $see = new class($st) implements OSF\Store {     // what is stored for a session is ASCII: a table may have any character set
+        public string $sess = '';
+        public function __construct(private OSF\Store $s) {}
+        public function put(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): void { if ($kind === 'sess') $this->sess = $val; $this->s->put($kind, $id, $val, $ttlMs, $grp); }
+        public function add(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): bool { return $this->s->add($kind, $id, $val, $ttlMs, $grp); }
+        public function get(string $kind, string $id): ?string { return $this->s->get($kind, $id); }
+        public function take(string $kind, string $id): ?string { return $this->s->take($kind, $id); }
+        public function delete(string $kind, string $id): bool { return $this->s->delete($kind, $id); }
+        public function deleteGroup(string $kind, string $grp): int { return $this->s->deleteGroup($kind, $grp); }
+        public function purge(): int { return $this->s->purge(); }
+    };
+    $ss = new LoginServer(osf_new_key(), $see);
+    foreach (['홍범도', '123', 'null'] as $u) {
+        $c = new LoginClient($u, $ss->enroll($u)); $h = $c->start(); $t = $ss->login($c->answer($ss->challenge($h['user'], $h['nonce'])));
+        ok($ss->whoami($t) === $u && preg_match('/^[\x20-\x7e]+$/D', $see->sess) === 1, "$name session of $u");
+    }
+    $st->put('k', 'a', '1', null, 'g'); $st->put('k', 'a', '2', null, 'h');
+    ok($st->get('k', 'a') === '2' && $st->deleteGroup('k', 'g') === 0 && !$st->add('k', 'a', '3') && $st->deleteGroup('k', 'h') === 1 && $st->add('k', 'a', '3', -1) && $st->add('k', 'a', '4') && $st->take('k', 'a') === '4', "$name put, add, groups");
+}
+foreach ([fn() => new OSF\TxVerifier($st, -1), fn() => new OSF\TxVerifier($st, PHP_INT_MAX), fn() => new LoginServer($k, $st, sessionTtlMs: PHP_INT_MAX), fn() => Link::connect($k, 'a', 'b', activeMs: PHP_INT_MAX), fn() => Link::accept($k, 'a', 'b', -1)] as $g) { try { $g(); ok(false, 'bad time'); } catch (InvalidArgumentException) { ok(true, ''); } }
+{   // a directory whose name looks like a pattern
+    $fs = new FileStore("$dir/app[1]*"); $fs->put('sess', 'x', '1', null, 'g'); $fs->put('sess', 'y', '1', -1, 'g');
+    for ($i = 0; $i < 2000 && count(scandir("$dir/app[1]*")) > 3; $i++) $fs->purge();
+    ok(count(scandir("$dir/app[1]*")) === 3 && $fs->deleteGroup('sess', 'g') === 1 && $fs->get('sess', 'x') === null, 'a directory name with [ and *');
 }
 
 if (extension_loaded('sodium')) {
@@ -179,6 +207,11 @@ if (extension_loaded('sodium')) {
     // a web server handles every message in another PHP request
     $mk = osf_new_key(); $a = Meeting::accept($k, 'a', 'b', ['x']); $b = Meeting::request($k, 'b', 'a', 'x', 'd');
     for ($m = $b->start(), $times = 0; ($m = $a->step($m)) !== null; $times++) { $box = $a->freeze($mk); $a = Meeting::thaw($mk, $box); $m = $b->step($m); }
+    $h = Meeting::request($k, 'b', 'a', 'x', 'd'); $h->start(); [$w] = $meet($k, 'b', 'a', 'x');
+    foreach ([$h, $w, (function () { return $this->link; })->call($h), (function () { return $this->ch; })->call($w), PlanetToken::create(Key::parse($k), 'd', 1)] as $i => $o) {
+        try { serialize($o); ok(false, "secrets in a file $i"); } catch (OSF\OsfException) { ok(true, ''); }
+        ok(!preg_match('/tk|prk|seed|lon/', print_r($o, true)), "secrets on the screen $i");
+    }
     ok($times === 3 && $a->act() === 'x' && $b->hear($a->finish('ok')) === 'ok' && !$b->alive(), 'frozen between messages');
     ok(refused(fn() => Meeting::thaw(osf_new_key(), $box)) && refused(fn() => $a->freeze($mk)), 'frozen state is encrypted');
     foreach (['', str_repeat('가', 22), "\xff"] as $act) { try { Meeting::request($k, 'b', 'a', $act); ok(false, 'bad act name'); } catch (InvalidArgumentException) { ok(true, ''); } }

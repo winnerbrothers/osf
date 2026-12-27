@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from typing import Any, Dict, Optional
 
 from .core import MAX_T, KeyLike, sign, verify
@@ -28,7 +29,9 @@ def canonical_tx(tx: Dict[str, Any]) -> str:
             raise ValueError("use integers (smallest unit) or strings for amounts, not floats")
         if isinstance(v, int) and abs(v) > MAX_T:
             raise ValueError("integer too large for JSON in other languages: use a string")
-        for x in v.values() if isinstance(v, dict) else v if isinstance(v, list) else ():
+        if isinstance(v, dict) and not all(isinstance(k, str) for k in v):
+            raise ValueError("names must be text")
+        for x in v.values() if isinstance(v, dict) else v if isinstance(v, (list, tuple)) else ():
             check(x)
     check(tx)
     return json.dumps(tx, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -42,9 +45,19 @@ class TxVerifier:
     """Accepts each signed transaction once, within `max_age_ms`."""
 
     def __init__(self, store: Optional[Store] = None, max_age_ms: int = 60_000):
-        self.store, self.max_age_ms = store or Store(), max_age_ms
+        if not 0 <= max_age_ms <= MAX_T:
+            raise ValueError("max_age_ms must be 0 to 2^53-1")
+        self.store, self.max_age_ms, self._purge = store or Store(), max_age_ms, 0.0
 
     def accept(self, key: KeyLike, tx: Dict[str, Any], token: str) -> bool:
-        if not verify(key, canonical_tx(tx), token, "tx", self.max_age_ms):
+        """False also for data that cannot be a transaction, such as an amount with a decimal point."""
+        try:
+            data = canonical_tx(tx).encode()
+        except (ValueError, TypeError, RecursionError):
             return False
+        if not verify(key, data, token, "tx", self.max_age_ms):
+            return False
+        if time.monotonic() >= self._purge:
+            self._purge = time.monotonic() + 60
+            self.store.purge()
         return self.store.add("tx", hashlib.sha256(token.encode()).hexdigest(), "1", self.max_age_ms * 2 + 2000)

@@ -55,6 +55,12 @@ final class Crypto {
     }
 
     /** Strict UTF-8 decoding. */
+    /** A time in milliseconds. Larger values would overflow when they are added to the clock. */
+    static long span(long ms) {
+        if (ms < 0 || ms > MAX_T) throw new IllegalArgumentException("a time has 0 to 2^53-1 milliseconds");
+        return ms;
+    }
+
     static String text(byte[] b) {
         try {
             return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(b)).toString();

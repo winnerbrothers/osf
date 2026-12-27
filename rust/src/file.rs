@@ -41,7 +41,7 @@ impl FileCipher {
         Ok(Self::new(key, head, false))
     }
     fn new(key: &Key, head: [u8; FILE_HEAD], enc: bool) -> FileCipher {
-        let k = Zeroizing::new(hmac(&key.state_key(time(&head)), &[format!("{LABEL}|file|{}", hex(&head[16..])).as_bytes()]));
+        let k = Zeroizing::new(hmac(&*Zeroizing::new(key.state_key(time(&head))), &[format!("{LABEL}|file|{}", hex(&head[16..])).as_bytes()]));
         FileCipher { k, head, i: 0, enc, done: false }
     }
     /// Write this before the first chunk.

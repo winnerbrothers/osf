@@ -41,7 +41,7 @@ unsafe fn put(d: &[u8], out: *mut u8, cap: usize, nul: bool) -> R {
 /// For all functions: strings are NUL-terminated, buffers have the stated length, and nothing overlaps.
 #[no_mangle]
 pub unsafe extern "C" fn osf_new_key(out: *mut c_char, cap: usize) -> i64 {
-    guard(|| put(Key::generate(now(), &mut os_random).text().as_bytes(), out as *mut u8, cap, true))
+    guard(|| put(zeroize::Zeroizing::new(Key::generate(now(), &mut os_random).text()).as_bytes(), out as *mut u8, cap, true))
 }
 /// # Safety
 /// See [`osf_new_key`].
@@ -91,6 +91,7 @@ pub unsafe extern "C" fn osf_link_new(connect: i32, key: *const c_char, me: *con
 #[no_mangle]
 pub unsafe extern "C" fn osf_link_hello(l: *mut Link, out: *mut u8, cap: usize) -> i64 {
     guard(|| {
+        if out.is_null() { return Err(E(BAD_ARG)) }
         if cap < OSF_MSG_MAX { return Err(E(TOO_SMALL)) }          // checked first: a retry must stay possible
         put(&l.as_mut().ok_or(E(BAD_ARG))?.hello(now(), &mut os_random)?, out, cap, false)
     })
@@ -101,6 +102,7 @@ const OSF_MSG_MAX: usize = 2048;
 #[no_mangle]
 pub unsafe extern "C" fn osf_link_step(l: *mut Link, msg: *const u8, len: usize, out: *mut u8, cap: usize) -> i64 {
     guard(|| {
+        if out.is_null() { return Err(E(BAD_ARG)) }
         if cap < OSF_MSG_MAX { return Err(E(TOO_SMALL)) }
         match l.as_mut().ok_or(E(BAD_ARG))?.step(bytes(msg, len)?, now(), &mut os_random)? { Some(m) => put(&m, out, cap, false), None => Ok(0) }
     })
@@ -115,6 +117,7 @@ pub unsafe extern "C" fn osf_link_is_open(l: *mut Link) -> i32 { l.as_mut().is_s
 pub unsafe extern "C" fn osf_link_seal(l: *mut Link, kind: u8, data: *const u8, len: usize, out: *mut u8, cap: usize) -> i64 {
     guard(|| {
         let d = bytes(data, len)?;
+        if out.is_null() { return Err(E(BAD_ARG)) }
         if cap < len.saturating_add(34) { return Err(E(TOO_SMALL)) }
         put(&l.as_mut().and_then(|l| l.channel()).ok_or(E(BAD_ARG))?.seal(kind, d, now())?, out, cap, false)
     })

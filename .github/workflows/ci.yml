@@ -170,7 +170,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: thumbv7em-none-eabihf }
-      - run: cd rust && cargo rustc --lib --release --no-default-features --target thumbv7em-none-eabihf --crate-type rlib
+      # as a program for a microcontroller would use it
+      - run: |
+          cargo new --lib fw && printf '#![no_std]\nextern crate alloc;\npub use osf_core::Meeting;\n' > fw/src/lib.rs
+          cd fw && cargo add osf-core --path ../rust --no-default-features && cargo build --release --target thumbv7em-none-eabihf
 
   # Rust tests, C, every pair of languages over live links, differential fuzzing, documentation code.
   all-languages:

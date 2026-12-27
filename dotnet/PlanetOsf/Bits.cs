@@ -21,7 +21,16 @@ internal static class Bits
     public const long MaxTime = (1L << 53) - 1;
     private static readonly UTF8Encoding Strict = new(false, true);
 
-    public static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s);
+    /// <summary>Refuses half of a surrogate pair (an ArgumentException) instead of replacing it: two different texts must not become the same bytes.</summary>
+    public static byte[] Utf8(string s) => Strict.GetBytes(s);
+    public static bool IsText(string s)
+    {
+        for (var i = 0; i < s.Length; i++)
+            if (char.IsSurrogate(s[i]) && !(i + 1 < s.Length && char.IsSurrogatePair(s[i], s[++i]))) return false;
+        return true;
+    }
+    /// <summary>A time in milliseconds. Larger values would overflow when they are added to the clock.</summary>
+    public static long Span(long ms) => ms is >= 0 and <= MaxTime ? ms : throw new ArgumentOutOfRangeException(nameof(ms), "a time has 0 to 2^53-1 milliseconds");
     public static string StrictText(byte[] b)
     {
         try { return Strict.GetString(b); } catch (DecoderFallbackException) { throw new Rejected("malformed"); }
@@ -64,7 +73,7 @@ internal static class Bits
     public static string ShaHex(ReadOnlySpan<byte> d) => Hex(SHA256.HashData(d));
     public static string ShaHex(string s) => ShaHex(Utf8(s));
     public static byte[] Hmac(byte[] key, ReadOnlySpan<byte> msg) => HMACSHA256.HashData(key, msg);
-    public static bool CtEqual(string a, string? b) => b != null && CryptographicOperations.FixedTimeEquals(Utf8(a), Utf8(b));
+    public static bool CtEqual(string a, string? b) => b != null && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
 
     /// <summary>AES-256-GCM; returns ciphertext followed by the 16-byte tag.</summary>
     public static byte[] Seal(byte[] key, ReadOnlySpan<byte> iv, ReadOnlySpan<byte> data, ReadOnlySpan<byte> aad)

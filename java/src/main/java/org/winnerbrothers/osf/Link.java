@@ -95,8 +95,8 @@ public final class Link {
         this.me = me;
         this.peer = peer;
         this.initiator = initiator;
-        deltaMs = o.deltaMs;
-        activeMs = o.activeMs;
+        deltaMs = Crypto.span(o.deltaMs);
+        activeMs = Crypto.span(o.activeMs);
         maxRttMs = o.maxRttMs;
     }
 

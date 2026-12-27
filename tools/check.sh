@@ -2,7 +2,7 @@
 # Run every test of every language. Needs python3 with cryptography + pytest, php, node, cargo, cc.
 set -u; cd "$(dirname "$0")/.."; R=$PWD; export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$R/rust/target} PYTHONDONTWRITEBYTECODE=1
 L=$(mktemp -d); fail=0
-( cd rust && cargo test -q -j3 && cargo build -q --release -j3 --example fuzz --lib && cc -Wall -Wextra -Werror -O2 "$R/interop/peer.c" -o "$CARGO_TARGET_DIR/peer-c" "$CARGO_TARGET_DIR/release/libosf_core.a" -lpthread -ldl -lm \
+( cd rust && cargo test -q -j3 && cargo build -q --release -j3 --example fuzz && cargo rustc -q --lib --release -j3 --crate-type staticlib && cc -Wall -Wextra -Werror -O2 "$R/interop/peer.c" -o "$CARGO_TARGET_DIR/peer-c" "$CARGO_TARGET_DIR/release/libosf_core.a" -lpthread -ldl -lm \
   && cc -Wall -Wextra -Werror -O2 "$R/interop/meet.c" -o "$CARGO_TARGET_DIR/meet-c" "$CARGO_TARGET_DIR/release/libosf_core.a" -lpthread -ldl -lm \
   && cc -Wall -Wextra -Werror -O2 "$R/interop/file.c" -o "$CARGO_TARGET_DIR/file-c" "$CARGO_TARGET_DIR/release/libosf_core.a" -lpthread -ldl -lm \
   && cc -Wall -Wextra -Werror -O2 "$R/interop/store.c" -o "$CARGO_TARGET_DIR/store-c" "$CARGO_TARGET_DIR/release/libosf_core.a" -lpthread -ldl -lm \

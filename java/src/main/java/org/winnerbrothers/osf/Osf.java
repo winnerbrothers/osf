@@ -112,8 +112,15 @@ public final class Osf {
 
     public static String decryptText(String key, String box) { return decryptText(key, box, ""); }
 
-    /** For data that was encrypted from text. */
-    public static String decryptText(String key, String box, String aad) { return new String(decrypt(key, box, aad), StandardCharsets.UTF_8); }
+    /** For data that was encrypted from text. @throws Rejected also if the data is not text */
+    public static String decryptText(String key, String box, String aad) { 
+        byte[] b = decrypt(key, box, aad);
+        try {
+            return Crypto.text(b);
+        } catch (IllegalArgumentException e) {
+            throw new Rejected("malformed");
+        }
+    }
 
     private interface Step { void run(InputStream in, OutputStream out) throws IOException; }
 

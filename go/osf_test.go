@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -814,3 +815,41 @@ func TestReadme(t *testing.T) {
 	}
 	check(t, n >= 4, "only %d code blocks", n)
 }
+
+// Found by a review: hostile data gives false, old entries are removed, no overflow, and a removed user does not come back.
+func TestTransactionLimits(t *testing.T) {
+	k, st := NewKey(), &countedStore{Store: &MemoryStore{}}
+	v := NewTxVerifier(st)
+	tok := must(SignTx(k, map[string]any{"a": 1}))
+	for _, bad := range []any{map[string]any{"a": 1.5}, map[int]int{1: 2}, "\xff", struct{}{}, []byte{1}} {
+		check(t, !must(v.Accept(k, bad, tok)), "accepted %v", bad)
+	}
+	for i := range 3 {
+		tx := map[string]any{"i": i}
+		check(t, must(v.Accept(k, tx, must(SignTx(k, tx)))), "refused")
+	}
+	check(t, st.purged == 1, "purged %d times", st.purged)
+	v.MaxAge = math.MaxInt64
+	_, err := v.Accept(k, map[string]any{"a": 1}, tok)
+	check(t, err != nil, "endless age")
+	p := must(NewStoragePlanet(1, time.Hour, "ET"))
+	p.packed, p.life = true, 1000*365*24*3600*1000
+	q, err := LoadStoragePlanet(k, must(p.Save(k)))
+	check(t, err == nil && q.Alive(), "a life of 1000 years: %v", err)
+	s := NewLoginServer(k, nil)
+	for range 300 {
+		must(s.Enroll("a"))
+		done := make(chan bool)
+		go func() { s.ReplaceKey("a", NewKey()); done <- true }()
+		check(t, s.Remove("a") == nil, "remove")
+		<-done
+		check(t, !must(s.IsEnrolled("a")), "a removed user came back")
+	}
+}
+
+type countedStore struct {
+	Store
+	purged int
+}
+
+func (s *countedStore) Purge() error { s.purged++; return s.Store.Purge() }

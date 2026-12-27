@@ -415,6 +415,35 @@ class TestCoinPairingHarness(unittest.TestCase):
         self.assertFalse(v.accept(k, {"a": "x", "b": 1}, s))
         with self.assertRaises(ValueError):
             coin.sign_tx(k, {"amount": [0.1]})
+        for bad in ({"a": (1.5,)}, {1: 2}, {"a": {None: 1}}):
+            with self.assertRaises(ValueError):
+                coin.sign_tx(k, bad)
+        deep = []
+        for _ in range(100_000):
+            deep = [deep]
+        for bad in ({"amount": 1.5}, {"x": "\ud800"}, {"x": object()}, {"x": deep}, 1.5):
+            self.assertFalse(v.accept(k, bad, s))
+        for age in (-1, 2 ** 60):
+            with self.assertRaises(ValueError):
+                coin.TxVerifier(max_age_ms=age)
+        v._purge = 0
+        v.store.put("tx", "old", "1", -1)
+        self.assertTrue(v.accept(k, {}, coin.sign_tx(k, {})))
+        self.assertEqual(v.store.purge(), 0)                     # was removed by accept
+
+    def test_threads(self):
+        a, b = link.pair(osf.new_key(), "a", "b")
+        frames, opened, twice = [], [], a.seal(b"once")
+        def work():
+            for _ in range(300):
+                frames.append(a.seal(b"x"))
+            try:
+                opened.append(b.open(twice))
+            except Rejected:
+                pass
+        ts = [threading.Thread(target=work) for _ in range(6)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        self.assertEqual((len({f[2:10] for f in frames}), opened), (1800, [b"once"]))
 
     def test_pairing_and_mitm(self):
         for suite in [link.CLASSIC] + ([link.HYBRID] if link.HAVE_MLKEM else []):

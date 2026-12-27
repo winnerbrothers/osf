@@ -35,6 +35,7 @@ public sealed record LoginAnswer([property: JsonPropertyName("id")] string Id, [
 public sealed class LoginClient(string user, Key key, string? site = null)
 {
     private readonly Key _k = key ?? throw new InvalidKey("not an osfk_ key");
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
     private string? _cn;
 
     public string User { get; } = user;
@@ -52,7 +53,7 @@ public sealed class LoginClient(string user, Key key, string? site = null)
     {
         var arrived = Bits.Mono();
         var cn = Interlocked.Exchange(ref _cn, null) ?? throw new OsfError("call Start() first");
-        if (challenge is not { Id: not null } h || h.Time is < 0 or > Bits.MaxTime || !Bits.IsNonce(h.Nonce))
+        if (challenge is not { Id: not null } h || !Bits.IsText(h.Id) || h.Time is < 0 or > Bits.MaxTime || !Bits.IsNonce(h.Nonce))
             throw new ServerNotAuthentic("malformed server answer");
         var u = Bits.ShaHex(User);
         if (!Osf.VerifyTag(_k, h.Time, h.Nonce, h.Proof, "login-s", $"{u}|{h.Id}|{cn}|{at}"))
@@ -64,19 +65,23 @@ public sealed class LoginClient(string user, Key key, string? site = null)
     // Scheme and host as browsers write them; the port only if it is not the default one.
     private static string Origin(Uri u) => $"{u.Scheme}://{(u.HostNameType == UriHostNameType.IPv6 ? u.Host : u.IdnHost)}{(u.IsDefaultPort ? "" : ":" + u.Port)}";
 
-    /// <summary>Whole login over HTTP: POSTs JSON to two URLs of your server and returns its last answer.</summary>
+    /// <summary>Whole login over HTTP: POSTs JSON to two URLs of your server and returns its last answer; <c>default</c> if that has no body.</summary>
     public async Task<JsonElement> LoginAsync(HttpClient http, string challengeUrl, string loginUrl, CancellationToken cancel = default)
     {
-        async Task<T?> Post<T>(string url, object body)
+        async Task<string> Post(string url, object body)
         {
             using var r = await http.PostAsJsonAsync(url, body, cancel).ConfigureAwait(false);
             if (!r.IsSuccessStatusCode) throw new Rejected($"login refused (HTTP {(int)r.StatusCode})");
-            return await r.Content.ReadFromJsonAsync<T>(cancel).ConfigureAwait(false);
+            return await r.Content.ReadAsStringAsync(cancel).ConfigureAwait(false);
         }
         LoginChallenge? challenge;
-        try { challenge = await Post<LoginChallenge>(challengeUrl, Start()).ConfigureAwait(false); }
+        var first = await Post(challengeUrl, Start()).ConfigureAwait(false);
+        try { challenge = JsonSerializer.Deserialize<LoginChallenge>(first, WebJson); }
         catch (JsonException) { throw new ServerNotAuthentic("malformed server answer"); }
-        return await Post<JsonElement>(loginUrl, Answer(challenge, site ?? Origin(http.BaseAddress is { } b ? new Uri(b, challengeUrl) : new Uri(challengeUrl)))).ConfigureAwait(false);
+        var last = await Post(loginUrl, Answer(challenge, site ?? Origin(http.BaseAddress is { } b ? new Uri(b, challengeUrl) : new Uri(challengeUrl)))).ConfigureAwait(false);
+        // The login has succeeded by now. A server that only sets a cookie may answer without a body.
+        try { return last.Length == 0 ? default : JsonSerializer.Deserialize<JsonElement>(last); }
+        catch (JsonException) { throw new OsfError("logged in, but the answer of the server is not JSON"); }
     }
 }
 
@@ -152,6 +157,7 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
 {
     private readonly Key _m = master ?? throw new InvalidKey("not an osfk_ key");
     private readonly IStore _store = store ?? new MemoryStore();
+    private readonly long _deltaMs = Bits.Span(deltaMs), _sessionMs = Bits.Span(sessionTtlMs);
 
     /// <summary>Create a user. Returns the key text; deliver it once over HTTPS.</summary>
     /// <exception cref="ArgumentException">unless the name has 1 to 128 characters without '|' and line breaks and differs from the site</exception>
@@ -167,10 +173,7 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
     private bool IsName(string? s)
     {
         if (string.IsNullOrEmpty(s) || s == site || s.AsSpan().IndexOfAny('|', '\n') >= 0) return false;
-        int n = 0;
-        for (int i = 0; i < s.Length; i++, n++)                        // characters, not UTF-16 units; no lone surrogates
-            if (char.IsSurrogate(s[i]) && !(i + 1 < s.Length && char.IsSurrogatePair(s[i], s[++i]))) return false;
-        return n <= 128;
+        return Bits.IsText(s) && s.EnumerateRunes().Count() <= 128;      // characters, not UTF-16 units
     }
     public async Task<bool> IsEnrolledAsync(string user) => await _store.GetAsync("user", Bits.ShaHex(user)).ConfigureAwait(false) != null;
     /// <summary>Give an existing user a new key in one step and end all sessions. Returns the new key text.
@@ -195,7 +198,7 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
     /// <summary>Answer to the client's first message. Unknown users get an answer that looks the same.</summary>
     public async Task<LoginChallenge> ChallengeAsync(string? user, string? clientNonce)
     {
-        if (string.IsNullOrEmpty(user) || user.EnumerateRunes().Count() > 256 || !Bits.IsNonce(clientNonce)) throw new Rejected("malformed");
+        if (string.IsNullOrEmpty(user) || !Bits.IsText(user) || user.EnumerateRunes().Count() > 256 || !Bits.IsNonce(clientNonce)) throw new Rejected("malformed");
         await _store.PurgeAsync().ConfigureAwait(false);
         var key = await UserKey(user).ConfigureAwait(false) ?? Key.FromSeed(0, _m.Mac("dummy|" + user));
         string id = Bits.Hex(RandomNumberGenerator.GetBytes(16)), nonce = Bits.Hex(RandomNumberGenerator.GetBytes(32));
@@ -219,7 +222,7 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
         var key = Open(user, enrolled);
         if (key == null || a.Time < r[3].GetInt64() || a.Time > Bits.MaxTime) return null;
         var age = Bits.Now() - a.Time;
-        if (age < -1000 || age > deltaMs) return null;
+        if (age < -1000 || age > _deltaMs) return null;
         if (!Osf.VerifyTag(key, a.Time, cn, a.Tag, "login-c", $"{u}|{a.Id}|{sn}|{site}")) return null;
         return await OpenSessionAsync(user, enrolled!).ConfigureAwait(false);
     }
@@ -227,7 +230,7 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
     private async Task<string?> OpenSessionAsync(string user, string enrolled)
     {
         string u = Bits.ShaHex(user), token = Bits.Hex(RandomNumberGenerator.GetBytes(32));   // only its hash is stored
-        await _store.PutAsync("sess", Bits.ShaHex(token), user, sessionTtlMs, u).ConfigureAwait(false);
+        await _store.PutAsync("sess", Bits.ShaHex(token), user, _sessionMs, u).ConfigureAwait(false);
         if (await _store.GetAsync("user", u).ConfigureAwait(false) != enrolled)        // key replaced or user removed meanwhile
         {
             await LogoutAsync(token).ConfigureAwait(false);
@@ -245,7 +248,7 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
         if (site.Length == 0) throw new OsfError("LoginServer(site: ...) is needed: it is this server's name in a meeting");
         if (!IsName(user)) throw new Rejected("malformed");
         var enrolled = await _store.GetAsync("user", Bits.ShaHex(user!)).ConfigureAwait(false);
-        return (site, deltaMs, Open(user!, enrolled) ?? Key.FromSeed(0, _m.Mac("dummy|" + user)), enrolled);
+        return (site, _deltaMs, Open(user!, enrolled) ?? Key.FromSeed(0, _m.Mac("dummy|" + user)), enrolled);
     }
     /// <summary>Whether the user still has the key of <see cref="MeetingAsync"/>.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -272,8 +275,21 @@ public sealed class LoginServer(Key master, IStore? store = null, long deltaMs =
 public sealed class TxVerifier(IStore? store = null, long maxAgeMs = 60_000)
 {
     private readonly IStore _store = store ?? new MemoryStore();
+    private readonly long _maxAgeMs = Bits.Span(maxAgeMs);
+    private long _purge;
 
-    public async Task<bool> AcceptAsync(Key key, object? tx, string? token) =>
-        Osf.Verify(key, Osf.CanonicalTx(tx), token, "tx", maxAgeMs)
-        && await _store.AddAsync("tx", Bits.ShaHex(token!), "1", maxAgeMs * 2 + 2000).ConfigureAwait(false);
+    /// <summary>False also for data that cannot be a transaction, such as an amount with a decimal point.</summary>
+    public async Task<bool> AcceptAsync(Key key, object? tx, string? token)
+    {
+        string data;
+        try { data = Osf.CanonicalTx(tx); } catch (ArgumentException) { return false; }
+        if (!Osf.Verify(key, data, token, "tx", _maxAgeMs)) return false;
+        var now = Bits.Now();
+        if (now >= Interlocked.Read(ref _purge))
+        {
+            Interlocked.Exchange(ref _purge, now + 60_000);
+            await _store.PurgeAsync().ConfigureAwait(false);
+        }
+        return await _store.AddAsync("tx", Bits.ShaHex(token!), "1", _maxAgeMs * 2 + 2000).ConfigureAwait(false);
+    }
 }

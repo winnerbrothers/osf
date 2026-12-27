@@ -23,6 +23,7 @@ import json
 import math
 import os
 import re
+import threading
 import time
 from typing import NamedTuple, Optional
 
@@ -135,6 +136,7 @@ class Channel:
         self._base, self._t0 = base_ms, mono              # link time was base_ms when the monotonic clock showed mono
         self.expires = min(tx_tok.t1, rx_tok.t1) + active_ms
         self._seq, self._hi, self._bits = 0, -1, 0
+        self._lock = threading.Lock()                     # two threads must not take the same number or open the same frame
 
     def time(self) -> int:
         return int(self._base + (time.monotonic() - self._t0) * 1000)
@@ -145,12 +147,13 @@ class Channel:
         return _hmac(k, head + s.lon.to_bytes(8, "big") + s.lat.to_bytes(8, "big") + s.az.to_bytes(8, "big"))
 
     def seal(self, data: bytes, type: int = 0) -> bytes:
-        t = self.time()
-        if self._tk is None or t >= self.expires or self._seq >= MAX_FRAMES:
-            raise OsfError("channel expired: make a new link")
-        seq, self._seq = self._seq, self._seq + 1
-        head = bytes((1, type)) + seq.to_bytes(8, "big") + t.to_bytes(8, "big")
-        return head + AESGCM(self._fk(self._tk, self._tt, head, t)).encrypt(seq.to_bytes(12, "big"), data, head)
+        with self._lock:
+            t = self.time()
+            if self._tk is None or t >= self.expires or self._seq >= MAX_FRAMES:
+                raise OsfError("channel expired: make a new link")
+            seq, self._seq = self._seq, self._seq + 1
+            head = bytes((1, type)) + seq.to_bytes(8, "big") + t.to_bytes(8, "big")
+            return head + AESGCM(self._fk(self._tk, self._tt, head, t)).encrypt(seq.to_bytes(12, "big"), data, head)
 
     def open(self, frame: bytes) -> bytes:
         return self.open_typed(frame)[1]
@@ -159,7 +162,10 @@ class Channel:
         """Return (type, data) or raise `Rejected` with reason malformed|expired|stale|replay|forged."""
         if not isinstance(frame, (bytes, bytearray)) or len(frame) < 34 or frame[0] != 1:
             raise Rejected("malformed")
-        frame = bytes(frame)
+        with self._lock:
+            return self._open(bytes(frame))
+
+    def _open(self, frame: bytes):
         head, seq, t = frame[:18], int.from_bytes(frame[2:10], "big"), int.from_bytes(frame[10:18], "big")
         now = self.time()
         if self._rk is None or now >= self.expires:
@@ -182,7 +188,8 @@ class Channel:
 
     def close(self) -> None:
         """Forget the keys and both planets. Python cannot guarantee that memory is wiped."""
-        self._tk = self._rk = self._tt = self._rt = None
+        with self._lock:
+            self._tk = self._rk = self._tt = self._rt = None
 
 
 class Link:

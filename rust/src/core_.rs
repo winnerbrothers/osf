@@ -10,7 +10,7 @@ use alloc::{format, string::String, vec::Vec};
 use core::fmt;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 pub(crate) const LABEL: &str = "OSF";
 /// Largest time value (2^53 - 1), so that every language represents it exactly.
@@ -136,7 +136,7 @@ impl Key {
         Ok(k)
     }
     /// The secret text form.
-    pub fn text(&self) -> String { format!("osfk_{}", b64u(&[&self.t0.to_be_bytes()[..], &self.seed].concat())) }
+    pub fn text(&self) -> String { format!("osfk_{}", b64u(&Zeroizing::new([&self.t0.to_be_bytes()[..], &self.seed].concat()))) }
     pub(crate) fn mac(&self, msg: &str) -> [u8; 32] { hmac(&self.seed, &[msg.as_bytes()]) }
     /// Safe to show or log.
     pub fn fingerprint(&self) -> String { hex(&self.mac("OSF|fingerprint")[..8]) }
@@ -154,7 +154,7 @@ impl Key {
 fn tag_mac(key: &Key, t: u64, nonce: &str, domain: &str, aad: &str) -> Result<[u8; 32]> {
     let word = |s: &str, max, upper| s.len() <= max && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-' || upper && c.is_ascii_uppercase());
     if t > MAX_T || domain.is_empty() || !word(domain, 32, false) || !word(nonce, 128, true) { return Err(Error::Usage) }
-    Ok(hmac(&key.state_key(t), &[format!("{LABEL}|tag|{domain}|{t}|{nonce}|{aad}").as_bytes()]))
+    Ok(hmac(&*Zeroizing::new(key.state_key(t)), &[format!("{LABEL}|tag|{domain}|{t}|{nonce}|{aad}").as_bytes()]))
 }
 pub fn tag(key: &Key, t: u64, nonce: &str, domain: &str, aad: &str) -> Result<String> { tag_mac(key, t, nonce, domain, aad).map(|m| hex(&m)) }
 pub fn verify_tag(key: &Key, t: u64, nonce: &str, candidate: &str, domain: &str, aad: &str) -> bool {
@@ -173,7 +173,9 @@ pub fn verify(key: &Key, data: &[u8], token: &str, purpose: &str, max_age_ms: Op
     verify_tag(key, t, p[2], p[3], purpose, &hex(&sha256(&[data])))
 }
 
-fn box_key(key: &Key, t: u64, salt: &[u8]) -> [u8; 32] { hmac(&key.state_key(t), &[format!("{LABEL}|enc|{}", hex(salt)).as_bytes()]) }
+fn box_key(key: &Key, t: u64, salt: &[u8]) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(hmac(&*Zeroizing::new(key.state_key(t)), &[format!("{LABEL}|enc|{}", hex(salt)).as_bytes()]))
+}
 /// AES-256-GCM: `osfe.<t>.<salt>.<iv ‖ ciphertext>`
 pub fn encrypt(key: &Key, data: &[u8], aad: &str, now: Now, rng: Rng) -> String {
     let (t, salt, iv) = (now.wall_ms.min(MAX_T), rand::<16>(rng), rand::<12>(rng));

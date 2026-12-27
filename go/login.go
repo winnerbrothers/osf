@@ -282,6 +282,7 @@ type LoginServer struct {
 	Site   string
 	master *Key
 	store  Store
+	change sync.Mutex // one change of an account at a time
 }
 
 // NewLoginServer makes a server. The master key encrypts user keys at rest: keep it out of the database.
@@ -329,6 +330,8 @@ func (s *LoginServer) IsEnrolled(user string) (bool, error) {
 // ReplaceKey gives an existing user a new key in one step and ends all of the user's sessions. Ask for a login with the
 // old key first; a session alone should not be enough. An unknown user gives a [Rejected] error.
 func (s *LoginServer) ReplaceKey(user string, key *Key) error {
+	s.change.Lock() // a user removed in between must not come back
+	defer s.change.Unlock()
 	ok, err := s.IsEnrolled(user)
 	if err != nil {
 		return err
@@ -345,6 +348,8 @@ func (s *LoginServer) ReplaceKey(user string, key *Key) error {
 
 // Remove deletes a user and ends all of the user's sessions.
 func (s *LoginServer) Remove(user string) error {
+	s.change.Lock()
+	defer s.change.Unlock()
 	_, e1 := s.store.Delete("user", shaHex(user))
 	_, e2 := s.LogoutEverywhere(user)
 	return errors.Join(e1, e2)

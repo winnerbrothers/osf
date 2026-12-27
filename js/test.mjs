@@ -89,6 +89,14 @@ ok(await srv.logoutEverywhere('이순신') === 1 && await srv.whoami(r1 ?? r2) =
 }
 const tv = new osf.TxVerifier(), tx = await osf.signTx(uk, { to: '김좌진', amount: 5 })
 ok(await tv.accept(uk, { amount: 5, to: '김좌진' }, tx) && !await tv.accept(uk, { amount: 5, to: '김좌진' }, tx), 'tx once')
+const typeError = async f => { try { await f(); return false } catch (e) { return e instanceof TypeError } }
+let deep = []; for (let i = 0; i < 1e5; i++) deep = [deep]
+for (const bad of [{ at: new Date() }, { m: new Map([[1, 2]]) }, { x: new (class { #a = 1 })() }, { x: '\ud800' }, { '\ud800': 1 }, { x: [, 1] }, { x: 1.5 }, { x: undefined }]) ok(await typeError(() => osf.signTx(uk, bad)), 'not a transaction')
+for (const bad of [{ at: new Date() }, { x: 1.5 }, { x: deep }, undefined]) ok(await tv.accept(uk, bad, tx) === false, 'not accepted')
+ok(osf.canonicalTx(Object.assign(Object.create(null), { a: 1 })) === '{"a":1}', 'object without a prototype')
+{ const s = new osf.MemoryStore(), t = new osf.TxVerifier(s); await s.put('tx', 'old', '1', -1); let n = 0; const p = s.purge.bind(s); s.purge = async () => { n++; return p() }; for (let i = 0; i < 3; i++) ok(await t.accept(uk, { i }, await osf.signTx(uk, { i })), 'accepted'); ok(n === 1, 'old transactions are removed') }
+for (const f of [() => new osf.TxVerifier(undefined, null), () => new osf.TxVerifier(undefined, NaN), () => new osf.LoginServer(uk, undefined, { sessionTtlMs: '1000' }), () => new osf.LoginServer(uk, undefined, { deltaMs: NaN }),
+  () => osf.Link.connect(uk, 'a', 'b', { activeMs: '1' }), () => osf.Link.connect(uk, 'a', 'b', { deltaMs: NaN }), () => osf.Meeting.request(uk, 'a', 'b', 'x', '', { idleMs: '1' }), () => osf.verify(uk, 'x', 'y', { maxAgeMs: NaN })]) ok(await typeError(f), 'a time that is no number')
 
 const slow = { deltaMs: 60_000 }, B = osf.Link.connect(k, 'b', 'a', slow), A = osf.Link.accept(k, 'a', 'b', slow)      // also passes on a busy computer
 for (let m = await B.hello(), s = A; m; s = s === A ? B : A) m = await s.step(m)

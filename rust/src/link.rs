@@ -6,7 +6,7 @@
 
 //! Device link (spec section 9), suite X25519. The other side must use the same suite.
 use crate::core_::*;
-use alloc::{format, string::{String, ToString}, vec::Vec};
+use alloc::{boxed::Box, format, string::{String, ToString}, vec::Vec};
 use core::f64::consts::TAU;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
@@ -16,8 +16,10 @@ const WINDOW: u64 = 1024;
 const MAX_FRAMES: u64 = 1 << 32;
 
 /// A planet token made for one connection (patent: 플래닛 토큰).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PlanetToken { addr: String, p: Planet }
+/// Only the address; the rest is secret.
+impl core::fmt::Debug for PlanetToken { fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { write!(f, "PlanetToken({})", self.addr) } }
 
 impl Drop for PlanetToken {
     fn drop(&mut self) { self.addr.zeroize(); let p = &mut self.p; [&mut p.t0, &mut p.lon, &mut p.lat, &mut p.az, &mut p.wh, &mut p.wv].into_iter().for_each(|x| x.zeroize()) }
@@ -71,9 +73,9 @@ impl PlanetToken {
     }
 }
 
-fn frame_key(k: &[u8; 32], tok: &PlanetToken, head: &[u8], t: u64) -> [u8; 32] {
+fn frame_key(k: &[u8; 32], tok: &PlanetToken, head: &[u8], t: u64) -> Zeroizing<[u8; 32]> {
     let [a, b, c] = tok.p.at(t).map(u64::to_be_bytes);
-    hmac(k, &[head, &a, &b, &c])
+    Zeroizing::new(hmac(k, &[head, &a, &b, &c]))
 }
 fn frame_iv(seq: u64) -> [u8; 12] { let mut iv = [0; 12]; iv[4..].copy_from_slice(&seq.to_be_bytes()); iv }
 
@@ -91,7 +93,7 @@ pub fn build_frame(k: &[u8; 32], tok: &PlanetToken, kind: u8, seq: u64, t: u64, 
 
 /// Established channel. Losing or reordering frames is harmless.
 pub struct Channel {
-    tk: [u8; 32], rk: [u8; 32], tt: PlanetToken, rt: PlanetToken,
+    tk: [u8; 32], rk: [u8; 32], tt: Box<PlanetToken>, rt: Box<PlanetToken>,
     base_ms: u64, mono_us: u64, delta_ms: u64, expires: u64, session: String,
     seq: u64, hi: Option<u64>, bits: [u64; 16], ini: bool,
 }
@@ -99,6 +101,8 @@ impl Drop for Channel { fn drop(&mut self) { self.tk.zeroize(); self.rk.zeroize(
 
 impl Channel {
     pub fn session(&self) -> &str { &self.session }
+    #[cfg(test)]
+    pub(crate) fn secrets(&self) -> [Vec<u8>; 4] { [self.tk.to_vec(), self.rk.to_vec(), self.tt.p.lon.to_ne_bytes().to_vec(), self.rt.p.wh.to_ne_bytes().to_vec()] }
     /// Addresses of the accepting and the connecting side's planet.
     pub fn planets(&self) -> [&str; 2] { if self.ini { [&self.rt.addr, &self.tt.addr] } else { [&self.tt.addr, &self.rt.addr] } }
     /// The active time has passed.
@@ -136,15 +140,18 @@ impl Channel {
 }
 
 #[derive(Clone, Copy, Debug)]
+/// `max_rtt_us`: refuse a longer round trip. It includes the time this device needs for its own part of the key exchange, because the
+/// clock is the one given to each call; measure it on a slow device before choosing a limit.
 pub struct LinkOptions { pub delta_ms: u64, pub active_ms: u64, pub max_rtt_us: Option<u64> }
 impl Default for LinkOptions { fn default() -> Self { LinkOptions { delta_ms: 2000, active_ms: 3_600_000, max_rtt_us: None } } }
 
 /// Handshake: `connect(..).hello()`, then pass messages through `step()` until it returns `None`.
 pub struct Link {
+    // The tokens and the channel are boxed: moving them would leave a copy behind.
     k: Key, me: String, peer: String, ini: bool, opt: LinkOptions, n: u8,
     x: Option<StaticSecret>, m1: String, tb: u64, ta: u64, start: u64, mono: u64, rtt: Option<u64>, peer_at: (u64, u64),
-    th: [u8; 32], prk: [u8; 32], hs_a: [u8; 32], hs_b: [u8; 32], t1: Option<PlanetToken>, t2: Option<PlanetToken>,
-    channel: Option<Channel>,
+    th: [u8; 32], prk: [u8; 32], hs_a: [u8; 32], hs_b: [u8; 32], t1: Option<Box<PlanetToken>>, t2: Option<Box<PlanetToken>>,
+    channel: Option<Box<Channel>>,
 }
 impl Drop for Link { fn drop(&mut self) { self.wipe() } }
 const DEAD: u8 = 99;
@@ -160,8 +167,10 @@ impl Link {
     pub fn connect(key: &Key, me: &str, peer: &str, opt: LinkOptions) -> Result<Link> { Self::new(key, me, peer, true, opt) }
     pub fn accept(key: &Key, me: &str, peer: &str, opt: LinkOptions) -> Result<Link> { Self::new(key, me, peer, false, opt) }
     /// The channel, once the handshake is complete.
-    pub fn channel(&mut self) -> Option<&mut Channel> { self.channel.as_mut() }
-    pub fn into_channel(mut self) -> Option<Channel> { self.channel.take() }
+    pub fn channel(&mut self) -> Option<&mut Channel> { self.channel.as_deref_mut() }
+    /// Moving the channel leaves a copy of its keys in memory that is not wiped; keep the `Link` and use [`channel`](Self::channel) where that matters.
+    pub fn into_channel(mut self) -> Option<Channel> { self.channel.take().map(|c| *c) }
+    pub(crate) fn take_channel(&mut self) -> Option<Box<Channel>> { self.channel.take() }
 
     pub fn hello(&mut self, now: Now, rng: Rng) -> Result<Vec<u8>> {
         if !self.ini || self.n != 0 { return Err(Error::Usage) }
@@ -207,7 +216,7 @@ impl Link {
         let m2 = format!("1|{}|{}|{}", hex(&rand::<32>(rng)), self.ta, hex(PublicKey::from(&x).as_bytes()));
         self.keys(&m1, &m2, &ss);
         ss.zeroize();
-        let t1 = PlanetToken::create(&self.k, &self.me, self.ta, rng);          // claim 9 (a)
+        let t1 = Box::new(PlanetToken::create(&self.k, &self.me, self.ta, rng));      // claim 9 (a)
         let b = self.seal(false, 2, &Zeroizing::new(t1.info()));
         self.t1 = Some(t1);
         Ok(Some(json_out(&m2, "box", &b)))
@@ -216,10 +225,11 @@ impl Link {
         let (m2, b) = json_in(msg, "box")?;
         let f: Vec<&str> = m2.split('|').collect();
         if f.len() != 4 || f[0] != "1" { return Err(Error::Malformed) }
-        let mut ss = dh(&self.x.take().ok_or(Error::Usage)?, f[3])?;
+        let mut ss = dh(self.x.as_ref().ok_or(Error::Usage)?, f[3])?;
+        self.x = None;
         self.keys(&self.m1.clone(), &m2, &ss);
         ss.zeroize();
-        let t1 = PlanetToken::parse(&Zeroizing::new(self.unseal(false, 2, &b)?))?;
+        let t1 = Box::new(PlanetToken::parse(&Zeroizing::new(self.unseal(false, 2, &b)?))?);
         if t1.p.t0 != parse_t(f[2])? { return Err(Error::Malformed) }
         self.sample(now, Some(t1.p.t0));
         let t2 = t1.p.t0;                                                       // the instant message 2 arrived
@@ -229,7 +239,7 @@ impl Link {
     }
     fn on3(&mut self, msg: &str, now: Now) -> Result<Option<Vec<u8>>> {
         let m = self.unseal(true, 3, msg)?;
-        check(&m, self.t1.as_ref(), self.ta.saturating_add(now.mono_us.saturating_sub(self.mono) / 1000 + 50))?;
+        check(&m, self.t1.as_deref(), self.ta.saturating_add(now.mono_us.saturating_sub(self.mono) / 1000 + 50))?;
         self.sample(now, None);
         Ok(Some(self.seal(false, 4, &format!("connect|{}", self.link_time(now))).into_bytes()))
     }
@@ -238,13 +248,13 @@ impl Link {
         let t = parse_t(m.strip_prefix("connect|").ok_or(Error::Malformed)?)?;
         self.sample(now, Some(t));
         self.relay_check()?;
-        let t2 = PlanetToken::create(&self.k, &self.me, self.link_time(now), rng); // claim 9 (c)
+        let t2 = Box::new(PlanetToken::create(&self.k, &self.me, self.link_time(now), rng)); // claim 9 (c)
         let out = self.seal(true, 5, &Zeroizing::new(t2.info()));
         self.t2 = Some(t2);
         Ok(Some(out.into_bytes()))
     }
     fn on5(&mut self, msg: &str, now: Now) -> Result<Option<Vec<u8>>> {
-        let tok = PlanetToken::parse(&Zeroizing::new(self.unseal(true, 5, msg)?))?;
+        let tok = Box::new(PlanetToken::parse(&Zeroizing::new(self.unseal(true, 5, msg)?))?);
         self.sample(now, None);
         self.relay_check()?;
         let t2 = tok.p.t0.max(self.link_time(now));
@@ -255,7 +265,7 @@ impl Link {
     }
     fn on6(&mut self, msg: &str, now: Now) -> Result<Option<Vec<u8>>> {
         let m = self.unseal(false, 6, msg)?;
-        check(&m, self.t2.as_ref(), self.link_time(now).saturating_add(self.rtt.unwrap_or(0) / 1000 + 50))?;
+        check(&m, self.t2.as_deref(), self.link_time(now).saturating_add(self.rtt.unwrap_or(0) / 1000 + 50))?;
         self.finish(now);
         Ok(None)
     }
@@ -295,8 +305,8 @@ impl Link {
         let base_ms = self.link_time(now);
         let expires = t1.p.t0.min(t2.p.t0).saturating_add(self.opt.active_ms);
         let (tk, rk, tt, rt) = if self.ini { (kb, ka, t2, t1) } else { (ka, kb, t1, t2) };
-        self.channel = Some(Channel { tk, rk, tt, rt, base_ms, mono_us: now.mono_us, delta_ms: self.opt.delta_ms, expires,
-            session: hex(&th[..8]), seq: 0, hi: None, bits: [0; 16], ini: self.ini });
+        self.channel = Some(Box::new(Channel { tk, rk, tt, rt, base_ms, mono_us: now.mono_us, delta_ms: self.opt.delta_ms, expires,
+            session: hex(&th[..8]), seq: 0, hi: None, bits: [0; 16], ini: self.ini }));
         self.wipe();
     }
     fn wipe(&mut self) { self.x = None; self.t1 = None; self.t2 = None; self.prk.zeroize(); self.hs_a.zeroize(); self.hs_b.zeroize() }

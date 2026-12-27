@@ -38,6 +38,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -536,19 +537,31 @@ func SignTx(key *Key, tx any) (string, error) {
 type TxVerifier struct {
 	MaxAge time.Duration // default 1 minute
 	store  Store
+	purge  atomic.Int64 // time of the next one, Unix milliseconds
 }
 
 // NewTxVerifier uses store to remember transactions; nil means memory.
-func NewTxVerifier(store Store) *TxVerifier { return &TxVerifier{time.Minute, orMemory(store)} }
+func NewTxVerifier(store Store) *TxVerifier {
+	return &TxVerifier{MaxAge: time.Minute, store: orMemory(store)}
+}
 
-// Accept reports whether token is a valid signature of tx that was not accepted before.
+// Accept reports whether token is a valid signature of tx that was not accepted before. The error is about the store or MaxAge;
+// data that cannot be a transaction, such as an amount with a decimal point, gives false.
 func (v *TxVerifier) Accept(key *Key, tx any, token string) (bool, error) {
+	if v.MaxAge < 0 || v.MaxAge > 100*365*24*time.Hour {
+		return false, errors.New("osf: MaxAge must be 0 to 100 years")
+	}
 	c, err := CanonicalTx(tx)
 	if err != nil {
-		return false, err
+		return false, nil
 	}
 	if !verifyAt(key, c, token, "tx", true, v.MaxAge.Milliseconds(), nowMs()) {
 		return false, nil
+	}
+	if now, due := nowMs(), v.purge.Load(); now >= due && v.purge.CompareAndSwap(due, now+60_000) {
+		if err := v.store.Purge(); err != nil {
+			return false, err
+		}
 	}
 	return v.store.Add("tx", shaHex(token), "1", 2*v.MaxAge+2*time.Second, "")
 }

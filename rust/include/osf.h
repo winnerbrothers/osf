@@ -55,7 +55,8 @@ int64_t osf_file_chunk(osf_file *f, const uint8_t *data, size_t len, int32_t las
 void osf_file_free(osf_file *f);
 
 /* Device link, suite X25519. One thread at a time per link. max_rtt_ms = 0: no limit; delta_ms and active_ms must be
- * given (usual: 2000 and 3600000). NULL on bad arguments. */
+ * given (usual: 2000 and 3600000). The round trip includes the time this device needs for its part of the key exchange: on a slow
+ * device measure that first. NULL on bad arguments. */
 typedef struct osf_link osf_link;
 osf_link *osf_link_new(int32_t connect, const char *key, const char *me, const char *peer, uint64_t delta_ms, uint64_t active_ms, uint64_t max_rtt_ms);
 int64_t osf_link_hello(osf_link *l, uint8_t *out, size_t cap);                                  /* connecting side starts */

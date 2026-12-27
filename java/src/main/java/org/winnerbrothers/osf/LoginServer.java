@@ -56,8 +56,8 @@ public final class LoginServer {
     private LoginServer(Key master, Store store, long deltaMs, long sessionTtlMs, String site) {
         this.master = master;
         this.store = store;
-        this.deltaMs = deltaMs;
-        this.sessionTtlMs = sessionTtlMs;
+        this.deltaMs = Crypto.span(deltaMs);
+        this.sessionTtlMs = Crypto.span(sessionTtlMs);
         this.site = site;
     }
 

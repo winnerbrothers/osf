@@ -23,6 +23,21 @@ Formats are unchanged. Two checks are stricter: the names that `enroll` accepts,
   message; a pairing has a time limit now, and the documentation says why it must be started by a person; `HsmKey.create` refuses a label
   that exists, and a PIN is checked although the session is open; `osf encrypt` refuses to replace the key file; `ClockGuard` keeps reporting
   a clock that stays wrong. The specification describes pairing (section 12).
+- Found by independent reviews of the core in all languages (the first five also in 0.3.2):
+  - `PdoStore.put` (PHP) replaced an entry in two statements on MySQL and PostgreSQL. In the moment between them, during `replaceKey`,
+    somebody else could register the name of that user. It is one statement now. **Anyone who uses `replaceKey` with `PdoStore` should update.**
+  - `PdoStore` in a table that is not UTF-8: sessions of users with Korean names could not be stored. `FileStore` in a directory whose name contains `[`
+    or `*` did not find its files, and a failed write ended without an error.
+  - `TxVerifier` (all languages) never removed old transactions from its store. It does so once a minute now.
+  - `TxVerifier.accept` raised an error for data that cannot be a transaction. It answers false. Times that overflow are refused.
+  - `canonical_tx`: .NET signed a tuple as `{}` and could sign an object without its private parts; JavaScript did the same with `Date` and `Map`.
+    Such values are refused. PHP takes `stdClass`, which keeps `{}` and `[]` apart.
+  - PHP: `print_r`, `var_dump` and `serialize` of a `Meeting`, `Link`, `Channel` or `PlanetToken` no longer show secrets. Rust: the same for `Debug`.
+  - Rust: keys are wiped where they were; moving them left copies in memory. The AES key schedule is wiped as well.
+  - Rust: `osf-core` as a dependency of a program without the standard library did not build. The crate type is `rlib` now; the C library
+    is built with `cargo rustc --lib --release --crate-type staticlib,cdylib`. CI builds such a program.
+  - .NET and Java: `DecryptText` refuses bytes that are not text instead of replacing them. Go: `Remove` and `ReplaceKey` at the same moment.
+  - Python: a `Channel` can be used from several threads.
 - `formal/`: machine-checked models of the meeting and the login for ProVerif. `tools/compare.py`: one act by OSF, TLS 1.3 and Noise.
 - `Channel.close` now also forgets both planets, and a `Link` does not keep them after the handshake.
 - `enroll` (all six languages) refuses names that a login by meeting cannot use: `|`, line breaks, more than 128 characters.

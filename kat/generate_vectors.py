@@ -43,7 +43,8 @@ for i in range(20):
     out["frames"].append({"dirKey": kd.hex(), "token": tok.info(), "type": ty, "seq": seq, "t": t, "dataHex": m.hex(),
                           "frame": (head + link.AESGCM(fk).encrypt(seq.to_bytes(12, "big"), m, head)).hex()})
     out["tokens"].append({"token": tok.info(), "t": t, "predict": tok.predict(t)})
-for tx in ({"to": "김좌진", "amount": 5}, {"메모": "a/b\"\\\n", "b": [1, {"d": None, "c": True}], "a": "é"}):
+for tx in ({"to": "김좌진", "amount": 5}, {"메모": "a/b\"\\\n", "b": [1, {"d": None, "c": True}], "a": "é"},
+           {"empty": {}, "list": [], "0": {"0": "x"}, "10": 1, "9": 2, "\U0001f600": 0, "\uffff": -1}):
     out["tx"].append({"tx": tx, "canonical": coin.canonical_tx(tx)})
 text = json.dumps(out, ensure_ascii=False, indent=1) + "\n"
 path = os.path.join(ROOT, "kat", "vectors.json")

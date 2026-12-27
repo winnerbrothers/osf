@@ -51,7 +51,7 @@ public sealed class Meeting
         long? idleMs = 60_000, long deltaMs = 2000, long activeMs = 3600_000, double? maxRttMs = null)
     {
         var a = Bits.Utf8(act);
-        if (a.Length is < 1 or > 64 || Encoding.UTF8.GetString(a) != act) throw new ArgumentException("an act has a name of 1 to 64 bytes");
+        if (a.Length is < 1 or > 64 ) throw new ArgumentException("an act has a name of 1 to 64 bytes");
         return new(Link.Connect(key, me, peer, deltaMs, activeMs, maxRttMs), peer, act, data.ToArray(), null, idleMs);
     }
     /// <inheritdoc cref="Request(Key, string, string, string, ReadOnlySpan{byte}, long?, long, long, double?)"/>
@@ -143,7 +143,7 @@ public sealed class Meeting
         }
     }
     /// <summary><see cref="Hear"/> for messages that are text.</summary>
-    public string HearText(ReadOnlySpan<byte> frame) => Encoding.UTF8.GetString(Hear(frame));
+    public string HearText(ReadOnlySpan<byte> frame) => Bits.StrictText(Hear(frame));
 
     /// <summary>Last frame of the act. This side's planets are gone at once, the peer's when the frame arrives.</summary>
     public byte[] Finish(ReadOnlySpan<byte> data = default)

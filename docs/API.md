@@ -8,6 +8,9 @@ Refused data raises `Rejected` (`OSF\Rejected` in PHP). A server that cannot pro
 `InvalidKey`. All of them are `OsfError` (PHP and Java: `OsfException`). Some functions answer instead of raising: `verify`, `holds` and
 `TxVerifier.accept` return false; `login`, `session` and `whoami` return `None` or null. Go returns errors, C negative numbers.
 
+Times are 0 to 2^53-1 milliseconds. Other values are refused when the object is made, as an error of the language (`ValueError`,
+`InvalidArgumentException`, `TypeError`, `ArgumentOutOfRangeException`); Go refuses a `MaxAge` over 100 years when it is used.
+
 The sections **Meeting**, **Storage planet** and **Login with two planets** describe the `main` branch; they are not in the
 published package 0.3.2 yet. See [Installation](INSTALL.md).
 
@@ -261,6 +264,9 @@ srv.logout(session)                                   # or logout_everywhere("�
 new_key = srv.replace_key("이순신")                    # lost device: new key, all sessions end
 ```
 
+If an administrator can remove a user at the same moment as the user replaces the key, run both under one lock or in one transaction of
+your application. Otherwise the replacement can win and the user exists again. In Go one `LoginServer` does this by itself, but not two processes.
+
 ```php
 $pdo = new PDO('sqlite:users.db');                    // or MySQL, PostgreSQL
 $srv = new OSF\LoginServer(osf_new_key(), new OSF\PdoStore($pdo), site: 'https://example.com');   // or new OSF\FileStore('/var/lib/myapp')
@@ -352,6 +358,10 @@ assert not bank.accept(user_key, tx, signed)          # second use refused
 PHP `osf_sign($key, OSF\canonical_tx($tx), 'tx')` and `new OSF\TxVerifier($store)`; JavaScript `signTx`, `TxVerifier`. A transaction is accepted for 60 seconds after signing
 unless you set another age. The verifier holds the same key, so this suits
 a bank and its customer, not a public ledger.
+
+What may be signed: objects with text names, lists, text, whole numbers up to 2^53-1, booleans and null. Everything else is refused when you
+sign, and `accept` answers false. In PHP decode JSON from outside with `json_decode($s)`, not `json_decode($s, true)`: as arrays, `{}` and
+`[]` are the same. In .NET pass anonymous objects, dictionaries or JSON nodes; objects of your own classes and tuples are refused.
 
 ## First key between two devices
 

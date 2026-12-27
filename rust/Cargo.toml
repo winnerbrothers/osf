@@ -6,16 +6,18 @@ description = "OSF (Orbital State Function) for Rust, C and firmware: meetings, 
 license-file = "../LICENSE"
 repository = "https://github.com/winnerbrothers/osf"
 
-# cdylib / staticlib: C ABI (include/osf.h). rlib: Rust users and no_std firmware.
+# The C library (include/osf.h) is built with `cargo rustc --lib --release --crate-type staticlib,cdylib`. Listed here, these types
+# would also be built for every program that depends on this crate, which fails on firmware without the standard library.
 [lib]
 name = "osf_core"
-crate-type = ["cdylib", "staticlib", "rlib"]
+crate-type = ["rlib"]
 
 [dependencies]
 libm = "0.2"
 sha2 = { version = "0.10", default-features = false }
 hmac = { version = "0.12", default-features = false }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+aes = { version = "0.8", default-features = false, features = ["zeroize"] }     # used by aes-gcm: wipes its key schedule
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 getrandom = { version = "0.2", optional = true }
