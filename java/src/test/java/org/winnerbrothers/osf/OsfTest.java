@@ -259,7 +259,8 @@ public class OsfTest {
         TxVerifier v = new TxVerifier(counted, 1000);
         for (int i = 0; i < 3; i++) ok(v.accept(k, Map.of("i", i), Osf.signTx(k, Map.of("i", i))), "accepted");
         ok(purged[0] == 1, "old transactions are removed");
-        for (Runnable r : new Runnable[] {() -> new TxVerifier(st, Long.MAX_VALUE), () -> new LoginServer(k, st, 5000, Long.MAX_VALUE), () -> new LoginServer(k, st, -1, 1),
+        for (Runnable r : new Runnable[] {() -> Link.connect(k, "a", "b", new Link.Options().maxRttMs(Double.NaN)), () -> Link.accept(k, "a", "b", new Link.Options().maxRttMs(-1)),
+            () -> Meeting.request(k, "a", "b", "x", new byte[0], new Meeting.Options().idleMs(Double.NaN)), () -> Meeting.accept(k, "a", "b", List.of("x"), new Meeting.Options().idleMs(-1)), () -> new TxVerifier(st, Long.MAX_VALUE), () -> new LoginServer(k, st, 5000, Long.MAX_VALUE), () -> new LoginServer(k, st, -1, 1),
             () -> Link.connect(k, "a", "b", new Link.Options().activeMs(Long.MAX_VALUE))}) {
             try { r.run(); ok(false, "bad time"); } catch (IllegalArgumentException e) { ok(true, ""); }
         }

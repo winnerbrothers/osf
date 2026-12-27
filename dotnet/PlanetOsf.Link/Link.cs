@@ -209,7 +209,7 @@ public sealed class Link
                 throw new ArgumentException("bad device id");
         if (me == peer) throw new ArgumentException("the two device ids must differ");
         _k = key ?? throw new InvalidKey("not an osfk_ key");
-        (_me, _peer, _ini, _deltaMs, _activeMs, _maxRttMs) = (me, peer, ini, Bits.Span(deltaMs), Bits.Span(activeMs), maxRttMs);
+        (_me, _peer, _ini, _deltaMs, _activeMs, _maxRttMs) = (me, peer, ini, Bits.Span(deltaMs), Bits.Span(activeMs), maxRttMs is null or >= 0 and <= Bits.MaxTime ? maxRttMs : throw new ArgumentOutOfRangeException(nameof(maxRttMs), "a time has 0 to 2^53-1 milliseconds"));      // NaN would allow any
     }
 
     /// <summary>The side that asks for the connection.</summary>

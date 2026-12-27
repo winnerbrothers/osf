@@ -256,14 +256,20 @@ async Task Tx()
         try { Osf.CanonicalTx(bad); Ok(false, "accepted " + bad); } catch (ArgumentException) { Ok(true, ""); }
     // a tuple, a class, bytes, half a surrogate pair, names that are not text: refused, never signed without a part of the contents
     foreach (var bad in new object[] { (1, 2), new Uri("http://a.test"), DateTime.UnixEpoch, new byte[] { 1 }, "\ud800", new { a = "\udc00" }, new Dictionary<int, int> { [1] = 2 }, 0.5m, double.NaN,
-        JsonNode.Parse("{\"a\":\"\\ud800\"}")!, JsonNode.Parse(string.Concat(Enumerable.Repeat("[", 60)) + "1.5" + string.Concat(Enumerable.Repeat("]", 60)))!, new JsonObject { ["a"] = JsonValue.Create((1, 2)) }, new Own { 1 } })
+        JsonNode.Parse("{\"a\":\"\\ud800\"}")!, JsonNode.Parse(string.Concat(Enumerable.Repeat("[", 60)) + "1.5" + string.Concat(Enumerable.Repeat("]", 60)))!, new JsonObject { ["a"] = JsonValue.Create((1, 2)) }, new Own { 1 },
+        new System.Collections.Specialized.NameValueCollection { ["amount"] = "500" }, new System.Net.WebHeaderCollection { ["amount"] = "500" }, System.Web.HttpUtility.ParseQueryString("amount=500"),
+        System.Xml.Linq.XElement.Parse("<pay><to>x</to></pay>"), new[] { 1, 2 }.GroupBy(x => x % 2), new[] { 1, 2 }.ToLookup(x => x % 2), new int[2, 2] })
     {
         try { Osf.CanonicalTx(bad); Ok(false, "accepted " + bad.GetType()); } catch (ArgumentException) { Ok(true, ""); }
         Ok(!await v.AcceptAsync(key, bad, s), "not a transaction");
     }
     Ok(Osf.CanonicalTx(new { a = 5.0, b = 7m, c = JsonNode.Parse("[1,null]") }) == "{\"a\":5,\"b\":7,\"c\":[1,null]}", "whole numbers and JSON nodes");
     Ok(Osf.CanonicalTx(new { a = Enumerable.Range(0, 2).Select(i => i), b = new JsonObject { ["y"] = 2, ["x"] = JsonValue.Create("t") } }) == "{\"a\":[0,1],\"b\":{\"x\":\"t\",\"y\":2}}" && !Osf.Verify(key, "\ud800", s), "nodes made in code");
-    foreach (var make in new Func<object>[] { () => new TxVerifier(maxAgeMs: long.MaxValue), () => new TxVerifier(maxAgeMs: -1), () => new LoginServer(key, sessionTtlMs: long.MaxValue), () => Link.Connect(key, "a", "b", activeMs: long.MaxValue) })
+    static IEnumerable<int> Two() { yield return 1; yield return 2; }
+    IReadOnlyList<int> made = [1, 2]; IEnumerable<string> words = ["a", "b"];
+    Ok(Osf.CanonicalTx(new { a = made, b = words, c = Two(), d = new HashSet<int> { 1 }, e = new System.Collections.ObjectModel.ReadOnlyCollection<int>([3]), f = new[] { 2, 1 }.Order(), g = Array.Empty<int>(), h = new System.Collections.Hashtable { ["x"] = 1 },
+        i = System.Collections.Immutable.ImmutableArray.Create(1), j = new Dictionary<string, int> { ["k"] = 1 }.Keys }) == """{"a":[1,2],"b":["a","b"],"c":[1,2],"d":[1],"e":[3],"f":[1,2],"g":[],"h":{"x":1},"i":[1],"j":["k"]}""", "collections of .NET and of the compiler");
+    foreach (var make in new Func<object>[] { () => Link.Connect(key, "a", "b", maxRttMs: double.NaN), () => Link.Accept(key, "a", "b", maxRttMs: -1), () => Meeting.Request(key, "a", "b", "x", "", idleMs: -1), () => Meeting.Accept(key, "a", "b", ["x"], idleMs: long.MaxValue), () => new TxVerifier(maxAgeMs: long.MaxValue), () => new TxVerifier(maxAgeMs: -1), () => new LoginServer(key, sessionTtlMs: long.MaxValue), () => Link.Connect(key, "a", "b", activeMs: long.MaxValue) })
         try { make(); Ok(false, "bad time"); } catch (ArgumentOutOfRangeException) { Ok(true, ""); }
     Ok(await Throws<Rejected>(() => Task.FromResult(Osf.DecryptText(key, Osf.Encrypt(key, new byte[] { 0xff })))), "bytes as text");
 }

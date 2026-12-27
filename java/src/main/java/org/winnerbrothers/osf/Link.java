@@ -97,7 +97,7 @@ public final class Link {
         this.initiator = initiator;
         deltaMs = Crypto.span(o.deltaMs);
         activeMs = Crypto.span(o.activeMs);
-        maxRttMs = o.maxRttMs;
+        maxRttMs = Crypto.limit(o.maxRttMs);
     }
 
     /** The device that asks for the connection. */

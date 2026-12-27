@@ -8,9 +8,11 @@ Refused data raises `Rejected` (`OSF\Rejected` in PHP). A server that cannot pro
 `InvalidKey`. All of them are `OsfError` (PHP and Java: `OsfException`). Some functions answer instead of raising: `verify`, `holds` and
 `TxVerifier.accept` return false; `login`, `session` and `whoami` return `None` or null. Go returns errors, C negative numbers.
 
-Times are 0 to 2^53-1 milliseconds. Python, PHP, JavaScript, Java and .NET refuse other values when the object is made, with an error of the
-language (`ValueError`, `InvalidArgumentException`, `TypeError`, `IllegalArgumentException`, `ArgumentOutOfRangeException`); JavaScript also takes
-`Infinity`. Go refuses a `MaxAge` over 100 years when it is used.
+Times are 0 to 2^53-1 milliseconds; the life of a storage planet is at least 1. Python, PHP, JavaScript, Java and .NET refuse other
+values when the object is made, with an error of the language (`ValueError`, `InvalidArgumentException`, `TypeError`,
+`IllegalArgumentException`, `ArgumentOutOfRangeException`). For no limit on the idle time or the round trip pass `None` or null, in Java
+`Double.POSITIVE_INFINITY`. JavaScript takes `Infinity` for every time except the life of a storage planet. Go refuses a `MaxAge` over
+100 years when it is used.
 
 The sections **Meeting**, **Storage planet** and **Login with two planets** describe the `main` branch; they are not in the
 published package 0.3.2 yet. See [Installation](INSTALL.md).
@@ -363,7 +365,8 @@ a bank and its customer, not a public ledger.
 What may be signed: objects with text names, lists, text, whole numbers up to 2^53-1, booleans and null. Everything else is refused when you
 sign, and `accept` answers false. In PHP decode JSON from outside with `json_decode($s)`, not `json_decode($s, true)`: as arrays, `{}` and
 `[]` are the same. In .NET pass anonymous objects, dictionaries, lists or nodes
-of System.Text.Json; tuples, objects of your own classes and the types of Newtonsoft.Json are refused.
+of System.Text.Json; tuples, objects of your own classes, `NameValueCollection`,
+XML and the types of Newtonsoft.Json are refused.
 
 ## First key between two devices
 

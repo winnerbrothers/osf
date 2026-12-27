@@ -165,9 +165,9 @@ function sign(#[\SensitiveParameter] Key|string $key, string $data, string $purp
     return "osfs.{$t}.{$n}." . tag($key, $t, $n, $purpose, hash('sha256', $data));
 }
 
-function verify(#[\SensitiveParameter] Key|string $key, string $data, string $token, string $purpose = 'data', ?int $maxAgeMs = null, ?int $now = null): bool
+function verify(#[\SensitiveParameter] Key|string $key, string $data, mixed $token, string $purpose = 'data', ?int $maxAgeMs = null, ?int $now = null): bool
 {
-    $p = explode('.', $token);
+    $p = is_string($token) ? explode('.', $token) : [];
     if (count($p) !== 4 || $p[0] !== 'osfs') return false;
     try {
         $t = parse_t($p[1]);
@@ -381,7 +381,7 @@ final class FileStore implements Store
     {
         $s = @file_get_contents($file);
         $d = $s === false ? null : json_decode($s, true);
-        return is_array($d) && array_is_list($d) && count($d) === 3 && is_int($d[0]) ? $d : null;
+        return is_array($d) && array_is_list($d) && count($d) === 3 && is_int($d[0]) && is_string($d[1]) && is_string($d[2]) ? $d : null;
     }
 
     private function load(string $file): ?array { $d = $this->read($file); return $d === null || $this->over($d) ? null : $d; }
@@ -680,12 +680,12 @@ final class TxVerifier
     public function __construct(private readonly Store $store, private readonly int $maxAgeMs = 60000) { span($maxAgeMs); }
 
     /** Accepts each signed transaction once. False also for data that cannot be a transaction, such as an amount with a decimal point. */
-    public function accept(#[\SensitiveParameter] Key|string $key, mixed $tx, string $token): bool
+    public function accept(#[\SensitiveParameter] Key|string $key, mixed $tx, #[\SensitiveParameter] mixed $token): bool
     {
-        if (!is_array($tx) && !$tx instanceof \stdClass) return false;
+        if (!is_string($token) || !is_array($tx) && !$tx instanceof \stdClass) return false;
         try { $s = canonical_tx($tx); } catch (\InvalidArgumentException|\JsonException) { return false; }
         if (!verify($key, $s, $token, 'tx', $this->maxAgeMs)) return false;
-        if (random_int(1, 50) === 1) $this->store->purge();
+        $this->store->purge();
         return $this->store->add('tx', hash('sha256', $token), '1', $this->maxAgeMs * 2 + 2000);
     }
 }
@@ -860,6 +860,7 @@ final class Link
             if (!preg_match('/^[^|\n]{1,128}$/Du', $id)) throw new \InvalidArgumentException('bad device id');
         }
         if ($me === $peer) throw new \InvalidArgumentException('the two device ids must differ');
+        if ($maxRttMs !== null && !($maxRttMs >= 0 && $maxRttMs <= MAX_T)) throw new \InvalidArgumentException('a time has 0 to 2^53-1 milliseconds');       // NaN would allow any
     }
 
     public static function connect(#[\SensitiveParameter] Key|string $key, string $me, string $peer, int $deltaMs = 2000, int $activeMs = 3600000, ?float $maxRttMs = null): self
@@ -1070,7 +1071,10 @@ final class Meeting
     private bool $ready = false;
     private ?array $planets = null;
 
-    private function __construct(private ?Link $link, private readonly string $peer, private ?string $act, private string $data, private readonly ?array $allowed, private readonly ?int $idleMs) {}
+    private function __construct(private ?Link $link, private readonly string $peer, private ?string $act, private string $data, private readonly ?array $allowed, private readonly ?int $idleMs)
+    {
+        if ($idleMs !== null) span($idleMs);
+    }
 
     public static function request(#[\SensitiveParameter] Key|string $key, string $me, string $peer, string $act, string $data = '', ?int $idleMs = 60000, int $deltaMs = 2000, int $activeMs = 3600000, ?float $maxRttMs = null): self
     {

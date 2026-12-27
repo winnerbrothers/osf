@@ -35,7 +35,7 @@ public sealed class Meeting
     internal string? User, Enrolled;                                         // set by LoginMeetings: the user and the stored key it was made with
 
     private Meeting(Link link, string peer, string? act, byte[] data, HashSet<string>? allowed, long? idleMs) =>
-        (_link, Peer, Act, Data, _allowed, _idleMs) = (link, peer, act, data, allowed, idleMs);
+        (_link, Peer, Act, Data, _allowed, _idleMs) = (link, peer, act, data, allowed, idleMs is { } ms ? Bits.Span(ms) : null);
 
     /// <summary>The side that asks for the act.</summary>
     /// <param name="key">the shared key</param>

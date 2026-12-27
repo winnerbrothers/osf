@@ -56,6 +56,12 @@ final class Crypto {
 
     /** Strict UTF-8 decoding. */
     /** A time in milliseconds. Larger values would overflow when they are added to the clock. */
+    /** The same for a limit that may be infinite. NaN would allow any. */
+    static double limit(double ms) {
+        if (!(ms >= 0 && (ms <= MAX_T || ms == Double.POSITIVE_INFINITY))) throw new IllegalArgumentException("a time has 0 to 2^53-1 milliseconds");
+        return ms;
+    }
+
     static long span(long ms) {
         if (ms < 0 || ms > MAX_T) throw new IllegalArgumentException("a time has 0 to 2^53-1 milliseconds");
         return ms;

@@ -153,10 +153,11 @@ foreach ($stores as $name => $st) {
     $st->put('k', 'a', '1', null, 'g'); $st->put('k', 'a', '2', null, 'h');
     ok($st->get('k', 'a') === '2' && $st->deleteGroup('k', 'g') === 0 && !$st->add('k', 'a', '3') && $st->deleteGroup('k', 'h') === 1 && $st->add('k', 'a', '3', -1) && $st->add('k', 'a', '4') && $st->take('k', 'a') === '4', "$name put, add, groups");
 }
-foreach ([fn() => new OSF\TxVerifier($st, -1), fn() => new OSF\TxVerifier($st, PHP_INT_MAX), fn() => new LoginServer($k, $st, sessionTtlMs: PHP_INT_MAX), fn() => Link::connect($k, 'a', 'b', activeMs: PHP_INT_MAX), fn() => Link::accept($k, 'a', 'b', -1)] as $g) { try { $g(); ok(false, 'bad time'); } catch (InvalidArgumentException) { ok(true, ''); } }
+foreach ([fn() => Link::connect($k, 'a', 'b', maxRttMs: NAN), fn() => Link::accept($k, 'a', 'b', maxRttMs: -1.0), fn() => Meeting::request($k, 'a', 'b', 'x', idleMs: -1), fn() => Meeting::accept($k, 'a', 'b', ['x'], idleMs: PHP_INT_MAX), fn() => new OSF\TxVerifier($st, -1), fn() => new OSF\TxVerifier($st, PHP_INT_MAX), fn() => new LoginServer($k, $st, sessionTtlMs: PHP_INT_MAX), fn() => Link::connect($k, 'a', 'b', activeMs: PHP_INT_MAX), fn() => Link::accept($k, 'a', 'b', -1)] as $g) { try { $g(); ok(false, 'bad time'); } catch (InvalidArgumentException) { ok(true, ''); } }
+foreach ([null, 5, [], new stdClass, true] as $bad) ok((new OSF\TxVerifier($st))->accept($k, ['a' => 1], $bad) === false && OSF\verify($k, 'x', $bad) === false, 'a token that is not text');
 {   // a directory whose name looks like a pattern
     $fs = new FileStore("$dir/app[1]*"); $fs->put('sess', 'x', '1', null, 'g'); $fs->put('sess', 'y', '1', -1, 'g');
-    $other = ['config.json' => '{"db":"x"}', 'list.json' => '[1,2]', 'a-' . str_repeat('0', 64) => '{"0":1}', 'tmp-x' => '']; foreach ($other as $file => $c) { file_put_contents("$dir/app[1]*/$file", $c); touch("$dir/app[1]*/$file", 1); }
+    $other = ['config.json' => '{"db":"x"}', 'list.json' => '[1,2]', 'a-' . str_repeat('0', 64) => '{"0":1}', 'thumb-' . str_repeat('1', 64) => '[255,0,0]', 'tmp-x' => '']; foreach ($other as $file => $c) { file_put_contents("$dir/app[1]*/$file", $c); touch("$dir/app[1]*/$file", 1); }
     for ($i = 0; $i < 2000; $i++) $fs->purge();
     foreach ($other as $file => $c) { ok(@file_get_contents("$dir/app[1]*/$file") === $c, "$file of another program"); @unlink("$dir/app[1]*/$file"); }
     ok(count(scandir("$dir/app[1]*")) === 3 && $fs->deleteGroup('sess', 'g') === 1 && $fs->get('sess', 'x') === null, 'a directory name with [ and *');

@@ -78,7 +78,7 @@ public final class Meeting {
         this.act = act;
         this.data = data;
         this.allowed = allowed;
-        this.idleMs = idleMs;
+        this.idleMs = Crypto.limit(idleMs);
     }
 
     /** The side that wants something done. The act has a name of 1 to 64 bytes. */

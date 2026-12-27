@@ -295,7 +295,7 @@ public static class Osf
             case JsonObject x: Members(x.Select(p => (p.Key, (object?)p.Value)), b, depth); break;
             case JsonArray x: List(x, b, depth); break;
             case JsonValue x: Canonical(x.TryGetValue<JsonElement>(out var e1) ? e1 : x.GetValue<object>(), b, depth); break;
-            case IEnumerable when !OfDotnet(v): throw new ArgumentException($"{v.GetType()} is not a collection of .NET: copy it to a dictionary or a list");      // it may hold more than its elements
+            case IEnumerable when !Plain(v): throw new ArgumentException($"{v.GetType()} may hold more than its elements: copy it to a dictionary or a list");
             case IDictionary x: Members(x.Keys.Cast<object>().Select(k => (k as string ?? throw new ArgumentException("names must be text"), x[k])), b, depth); break;
             case IEnumerable<KeyValuePair<string, object?>> x: Members(x.Select(p => (p.Key, p.Value)), b, depth); break;
             case byte[]: throw new ArgumentException("bytes have no agreed JSON form: use text");
@@ -308,7 +308,22 @@ public static class Osf
                 break;
         }
     }
-    private static bool OfDotnet(object v) => v is Array || v.GetType().Assembly.GetName().Name is { } n && (n.StartsWith("System.", StringComparison.Ordinal) || n is "mscorlib" or "netstandard");
+    /// <summary>Collections whose elements are all they hold: arrays, those of .NET in the usual namespaces, LINQ, and what the compiler
+    /// makes for <c>[1, 2]</c> and <c>yield return</c>. Not a NameValueCollection, an XML node, a group of LINQ or a class of a program.</summary>
+    private static bool Plain(object v)
+    {
+        var t = v.GetType();
+        if (v is Array { Rank: 1 }) return true;
+        if (t.IsDefined(typeof(CompilerGeneratedAttribute), false) || t.Name.StartsWith("<>z__ReadOnly", StringComparison.Ordinal)) return true;
+        if (t.Assembly.GetName().Name is not { } a || !(a.StartsWith("System.", StringComparison.Ordinal) || a is "mscorlib")) return false;
+        return t.Namespace switch
+        {
+            "System.Collections" or "System.Collections.Generic" or "System.Collections.ObjectModel" or "System.Collections.Concurrent" or "System.Collections.Immutable" or "System.Collections.Frozen" => true,
+            "System.Collections.Specialized" => v is IDictionary or IList,
+            "System.Linq" => !t.GetInterfaces().Any(i => i.IsGenericType && (i.GetGenericTypeDefinition() == typeof(IGrouping<,>) || i.GetGenericTypeDefinition() == typeof(ILookup<,>))),
+            _ => false,
+        };
+    }
     private const string OnlyWhole = "use integers (smallest unit) or strings for amounts";
     private static decimal Whole(double d) => Math.Abs(d) <= Bits.MaxTime ? (decimal)d : throw new ArgumentException(OnlyWhole);
     private static void Text(string s, StringBuilder b) => b.Append(Bits.IsText(s) ? Bits.Quote(s) : throw new ArgumentException("not valid text"));
