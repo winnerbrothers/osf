@@ -26,7 +26,7 @@ from .pairing import Pairing
 from .storage import Space, StoragePlanet, Visitor
 from .store import Store
 
-__version__ = "0.3.2"
+__version__ = "0.3.3"
 __all__ = ["AlreadyEnrolled", "Channel", "InvalidKey", "Key", "Link", "LoginClient", "LoginServer", "Meeting", "OsfError",
            "Pairing", "Rejected", "ServerNotAuthentic", "Space", "StoragePlanet", "Store", "Visitor", "decrypt", "decrypt_file", "decrypt_text",
            "encrypt", "encrypt_file", "lock_key", "new_key", "sign", "tag", "unlock_key", "verify", "verify_tag"]

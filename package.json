@@ -1,6 +1,6 @@
 {
   "name": "planet-osf",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "OSF: passwordless login, encryption and device links with a time-rotating shared state, built on WebCrypto (HMAC-SHA-256, AES-256-GCM, X25519)",
   "type": "module",
   "types": "./js/osf.d.ts",

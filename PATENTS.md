@@ -9,6 +9,9 @@ us for licensing.
 
 - **PCT international application:** WO 2025/127469 A1
   (PCT/KR2024/018384, filed 2024-11-20, published 2025-06-19).
+- **National and regional phase:** entered in the United States, China, Europe
+  (European Patent Office) and Japan. Entry is not a grant; the applications are
+  examined separately in each office.
 - **Priority:** KR 10-2023-0182110 (2023-12-14).
 - **Title:** "Method for secure communication using planet, and entity
   terminal using same" (플래닛을 이용한 보안 통신 방법 및 이를 이용한 엔티티 단말).

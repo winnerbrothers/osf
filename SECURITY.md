@@ -10,7 +10,8 @@ We aim to answer within five working days. This policy does not authorise testin
 | Version | |
 |---|---|
 | `main` | supported |
-| 0.3.2 | supported. Known problem in Python: a deeply nested handshake or pairing message raises `RecursionError` instead of `Rejected`, before any key is checked. Catch `Exception` around the steps of `Link` and `Pairing`, or use `main` |
+| 0.3.3 | supported |
+| 0.3.2 | same formats; **update**. In PHP with `PdoStore` on MySQL or PostgreSQL somebody else could take the name of a user during `replaceKey`; for some data types a transaction was signed without a part of its contents; see [CHANGELOG.md](CHANGELOG.md) |
 | 0.3.1 | same formats; update, see [CHANGELOG.md](CHANGELOG.md) |
 | 0.1.0 – 0.3.0 | **do not use**, see [CHANGELOG.md](CHANGELOG.md) for the defects |
 

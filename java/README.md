@@ -15,7 +15,7 @@ and add it to your project:
 <dependency>
   <groupId>org.winnerbrothers</groupId>
   <artifactId>planet-osf</artifactId>
-  <version>0.3.2</version>
+  <version>0.3.3</version>
 </dependency>
 ```
 

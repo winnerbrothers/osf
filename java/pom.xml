@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>org.winnerbrothers</groupId>
   <artifactId>planet-osf</artifactId>
-  <version>0.3.2</version>
+  <version>0.3.3</version>
   <name>planet-osf</name>
   <description>OSF: passwordless login, encryption and device links with a time-rotating shared state, built on HMAC-SHA-256, AES-256-GCM and X25519</description>
   <url>https://github.com/winnerbrothers/osf</url>

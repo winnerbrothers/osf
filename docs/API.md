@@ -14,8 +14,8 @@ values when the object is made, with an error of the language (`ValueError`, `In
 `Double.POSITIVE_INFINITY`. JavaScript takes `Infinity` for every time except the life of a storage planet. Go refuses a `MaxAge` over
 100 years when it is used.
 
-The sections **Meeting**, **Storage planet** and **Login with two planets** describe the `main` branch; they are not in the
-published package 0.3.2 yet. See [Installation](INSTALL.md).
+The sections **Meeting**, **Storage planet** and **Login with two planets** describe version 0.3.3 and
+later. See [Installation](INSTALL.md).
 
 ## Meeting
 

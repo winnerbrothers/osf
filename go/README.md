@@ -6,8 +6,7 @@ Produces and accepts the same data as OSF for Python, PHP, JavaScript, Rust and 
 ## Install
 
 ```bash
-go get github.com/winnerbrothers/osf/go@v0.3.2     # without Meeting
-go get github.com/winnerbrothers/osf/go@main       # with Meeting
+go get github.com/winnerbrothers/osf/go@v0.3.3
 ```
 
     import osf "github.com/winnerbrothers/osf/go"

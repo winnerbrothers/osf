@@ -29,9 +29,8 @@ result = phone.hear(door.finish(b"opened"))                  # the last message
 assert result == b"opened" and not phone.alive and not door.alive
 ```
 
-> **Installing `Meeting` and `StoragePlanet`.** They are in the `main` branch and not yet in the published package 0.3.2.
-> Python: `pip install --force-reinstall "git+https://github.com/winnerbrothers/osf#subdirectory=python"`. Other languages: use `main` instead of
-> the tag `v0.3.2`. Everything else on this page is in both.
+> `Meeting` and `StoragePlanet` are in version 0.3.3 and later. Python: `pip install --upgrade planet-osf`. Other languages:
+> [Installation](docs/INSTALL.md).
 
 ## One use is one act
 
@@ -87,7 +86,7 @@ assert not osf.verify(key, "pay 900", token)
 PHP is one file with no dependencies:
 
 ```bash
-curl -O https://raw.githubusercontent.com/winnerbrothers/osf/main/php/osf.php
+curl -O https://raw.githubusercontent.com/winnerbrothers/osf/v0.3.3/php/osf.php
 ```
 ```php
 require 'osf.php';

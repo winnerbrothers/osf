@@ -1,6 +1,6 @@
 # Changelog
 
-## main, not yet in a package
+## 0.3.3
 
 Formats are unchanged. Two checks are stricter: the names that `enroll` accepts, and upper-case hexadecimal digits.
 
