@@ -19,7 +19,7 @@ from _bootstrap import KAT_PATH
 
 import osf.legacy as osf
 from osf.legacy._canon import get_state_at, canonical_preimage
-from osf.legacy._crypto import sha256_hex, hmac_sign
+from osf.legacy._crypto import hex_to_bytes, hmac_sign, hmac_verify, random_nonce, sha256_hex, sha256_hex_bytes
 
 
 def _load():
@@ -60,6 +60,10 @@ class TestKAT(unittest.TestCase):
         for hv in self.data["hmacVectors"]:
             key = bytes.fromhex(hv["keyHex"])
             self.assertEqual(hmac_sign(key, hv["msg"]), hv["sig"])
+            self.assertTrue(hmac_verify(hex_to_bytes(hv["keyHex"]), hv["msg"], hv["sig"]))
+            self.assertFalse(hmac_verify(key, hv["msg"] + "x", hv["sig"]))
+        self.assertEqual(sha256_hex_bytes("a".encode()), sha256_hex("a"))
+        self.assertTrue(len(random_nonce()) == 64 and random_nonce() != random_nonce())
 
     def test_public_api_oneliner(self):
         # the md5()-style call surface exists and is stable
@@ -69,6 +73,7 @@ class TestKAT(unittest.TestCase):
         self.assertEqual(h1, h2)                 # deterministic
         self.assertEqual(len(h1), 64)            # sha-256 hex
         self.assertNotEqual(h1, osf.state_hash(K, 1_700_000_005_000, nonce="abd"))
+        self.assertEqual(osf.Key.from_record(json.loads(json.dumps(K.registration_record()))), K)
 
 
 if __name__ == "__main__":

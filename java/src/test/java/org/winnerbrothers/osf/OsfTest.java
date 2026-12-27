@@ -188,6 +188,10 @@ public class OsfTest {
                 byte[] d = Crypto.random(len);
                 Files.write(a, d);
                 Osf.encryptFile(k, a, b);
+                java.io.ByteArrayOutputStream sealed = new java.io.ByteArrayOutputStream(), plain = new java.io.ByteArrayOutputStream();
+                Key.parse(k).encryptStream(new java.io.ByteArrayInputStream(Files.readAllBytes(a)), sealed);
+                Key.parse(k).decryptStream(new java.io.ByteArrayInputStream(sealed.toByteArray()), plain);
+                ok(Arrays.equals(plain.toByteArray(), Files.readAllBytes(a)), "stream");
                 Osf.decryptFile(k, b, c);
                 ok(Arrays.equals(Files.readAllBytes(c), d), "file " + len);
                 Files.delete(c);

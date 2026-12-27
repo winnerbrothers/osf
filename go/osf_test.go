@@ -533,6 +533,11 @@ func pair(t testing.TB, k *Key, suite string) (b, a *Channel) {
 	if m, err = to.Step(m); err != nil || m != nil {
 		t.Fatal(m, err)
 	}
+	if c := lb.Channel(); c != nil { // both clocks in the same second, and the life of an hour
+		if left := c.Expires().Sub(c.Time()); time.Since(c.Time()).Abs() > 5*time.Second || left < 59*time.Minute || left > 61*time.Minute {
+			t.Fatal("time and end of the channel", c.Time(), c.Expires())
+		}
+	}
 	if lb.Channel() == nil || la.Channel() == nil || lb.Channel().Session() != la.Channel().Session() {
 		t.Fatal("no common channel")
 	}

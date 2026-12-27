@@ -166,6 +166,7 @@ if (extension_loaded('sodium')) {
     $b = Link::connect($k, 'uav', 'gcs'); $a = Link::accept($k, 'gcs', 'uav');
     for ($m = $b->hello(), $s = $a; $m !== null; $s = $s === $a ? $b : $a) $m = $s->step($m);
     ok($a->channel->session === $b->channel->session, 'link session');
+    try { clone $a->channel; ok(false, 'copy of a channel'); } catch (Error) { ok(true, 'no second copy with the same keys'); }
     $fr = [];
     for ($i = 0; $i < 3000; $i++) $fr[] = $a->channel->seal("m$i");
     $good = true;

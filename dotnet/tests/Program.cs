@@ -284,7 +284,7 @@ Task Handshake()
     {
         var p = Pair();
         var (b, a) = Run(p);
-        Ok(b.Session == a.Session && a.OpenText(b.Seal("명령")) == "명령" && b.OpenText(a.Seal("ok")) == "ok" && p.B.RttMs >= 0, "handshake");
+        Ok(b.Session == a.Session && a.OpenText(b.Seal("명령")) == "명령" && b.OpenText(a.Seal("ok")) == "ok" && p.B.RttMs >= 0 && a.DeltaMs == b.DeltaMs && Math.Abs(b.Expires - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) <= 3_700_000, "handshake");
         Ok(Math.Abs(a.Time() - b.Time()) < 500, "same link time");
     }
     for (var i = 1; i <= 6; i++)
@@ -692,6 +692,8 @@ void Files(string key, string other)
             Ok(Refusal(() => Osf.DecryptFile(key, b, c)) != null && !File.Exists(c), $"damaged file {n} {i++}");
         }
         Ok(Refusal(() => Osf.DecryptStream(other, new MemoryStream(box), Stream.Null)) != null, "file with another key");
+        MemoryStream sealed_ = new(), plain = new(); Osf.EncryptStream(key, new MemoryStream(data), sealed_); sealed_.Position = 0; Osf.DecryptStream(key, sealed_, plain);
+        Ok(plain.ToArray().AsSpan().SequenceEqual(data), $"stream {n}");
         if (n > 65536) Ok(Refusal(() => Osf.DecryptStream(key, new MemoryStream(box[..(32 + 65552)]), Stream.Null)) != null, "file cut between chunks");
     }
     Osf.EncryptFile(key, a, a);

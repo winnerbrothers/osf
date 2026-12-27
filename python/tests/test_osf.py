@@ -34,6 +34,7 @@ class TestCore(unittest.TestCase):
             s = p.at(t)
             self.assertEqual((s.lon - p.wh * (t - p.t0)) & core.M64, p.lon)
             self.assertEqual((s.lat - p.wv * (t - p.t0)) & core.M64, p.lat)
+            self.assertTrue(all(0 <= x <= 360 for x in s.degrees()) and abs(s.degrees()[0] / 360 * 2 ** 64 - s.lon) < 2 ** 12)
 
     def test_sign_verify(self):
         s = osf.sign(self.k, "pay 100")

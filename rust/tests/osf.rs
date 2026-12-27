@@ -17,6 +17,7 @@ fn known_answers() {
         assert_eq!(k.fingerprint(), s(v, "fingerprint"));
         assert_eq!(hex(&k.state_key(t)), s(v, "stateKey"));
         assert_eq!(tag(&k, t, s(v, "nonce"), s(v, "domain"), s(v, "aad")).unwrap(), s(v, "tag"));
+        assert!(verify_tag(&k, t, s(v, "nonce"), s(v, "tag"), s(v, "domain"), s(v, "aad")) && !verify_tag(&k, t + 1, s(v, "nonce"), s(v, "tag"), s(v, "domain"), s(v, "aad")));
     }
     for v in d["boxes"].as_array().unwrap() {
         let p = decrypt(&Key::parse(s(v, "key")).unwrap(), s(v, "box"), s(v, "aad")).unwrap();

@@ -190,5 +190,6 @@ for (let at = 1; at <= 7; at++) {                          // end() while step()
   ok(await refused(login), 'and cannot log in')
   const p = new osf.StoragePlanet(3, 60_000, 'ET'); await p.pack(new Uint8Array(3)); ok(p.alive, 'alive'); p.end(); ok(!p.alive, 'ended early')
 }
+{ const e = await osf.decrypt(osf.newKey(), await osf.encrypt(osf.newKey(), 'x')).catch(e => e); ok(e instanceof osf.Rejected && e.reason === e.message && e.reason, 'reason') }
 console.log(`${n} checks, ${fail} failed`)
 process.exit(fail ? 1 : 0)
