@@ -144,7 +144,7 @@ public static class Osf
     }
     /// <inheritdoc cref="Verify(Key, ReadOnlySpan{byte}, string?, string, long?, long?)"/>
     public static bool Verify(Key key, string data, string? token, string purpose = "data", long? maxAgeMs = null, long? now = null) =>
-        Verify(key, Bits.Utf8(data), token, purpose, maxAgeMs, now);
+        Bits.IsText(data) && Verify(key, Bits.Utf8(data), token, purpose, maxAgeMs, now);
 
     /// <summary>Encrypt text or bytes. The result is plain ASCII: safe for a database column, JSON or a URL.</summary>
     /// <param name="aad">context that must be the same when decrypting; not secret</param>
@@ -292,7 +292,10 @@ public static class Osf
             case JsonElement { ValueKind: JsonValueKind.Array } x: List(x.EnumerateArray().Select(e => (object?)e), b, depth); break;
             case JsonElement { ValueKind: JsonValueKind.Object } x: Members(x.EnumerateObject().Select(p => (p.Name, (object?)p.Value)), b, depth); break;
             case JsonDocument x: Canonical(x.RootElement, b, depth); break;
-            case JsonNode x: Canonical(JsonSerializer.SerializeToElement(x), b, depth); break;
+            case JsonObject x: Members(x.Select(p => (p.Key, (object?)p.Value)), b, depth); break;
+            case JsonArray x: List(x, b, depth); break;
+            case JsonValue x: Canonical(x.TryGetValue<JsonElement>(out var e1) ? e1 : x.GetValue<object>(), b, depth); break;
+            case IEnumerable when !OfDotnet(v): throw new ArgumentException($"{v.GetType()} is not a collection of .NET: copy it to a dictionary or a list");      // it may hold more than its elements
             case IDictionary x: Members(x.Keys.Cast<object>().Select(k => (k as string ?? throw new ArgumentException("names must be text"), x[k])), b, depth); break;
             case IEnumerable<KeyValuePair<string, object?>> x: Members(x.Select(p => (p.Key, p.Value)), b, depth); break;
             case byte[]: throw new ArgumentException("bytes have no agreed JSON form: use text");
@@ -305,6 +308,7 @@ public static class Osf
                 break;
         }
     }
+    private static bool OfDotnet(object v) => v is Array || v.GetType().Assembly.GetName().Name is { } n && (n.StartsWith("System.", StringComparison.Ordinal) || n is "mscorlib" or "netstandard");
     private const string OnlyWhole = "use integers (smallest unit) or strings for amounts";
     private static decimal Whole(double d) => Math.Abs(d) <= Bits.MaxTime ? (decimal)d : throw new ArgumentException(OnlyWhole);
     private static void Text(string s, StringBuilder b) => b.Append(Bits.IsText(s) ? Bits.Quote(s) : throw new ArgumentException("not valid text"));

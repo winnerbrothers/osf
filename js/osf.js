@@ -288,7 +288,7 @@ export class MemoryStore {
 }
 
 /** A time in milliseconds. Text would be joined to a number instead of added, and NaN would switch a limit off. */
-const span = v => { if (typeof v !== 'number' || !(v >= 0)) throw new TypeError('a time in milliseconds must be a number, 0 or more'); return v }
+const span = v => { if (typeof v !== 'number' || !(v >= 0 && v <= Number.MAX_SAFE_INTEGER || v === Infinity)) throw new TypeError('a time has 0 to 2^53-1 milliseconds, or Infinity'); return v }
 /** A name both kinds of login accept. */
 const isName = (s, site) => typeof s === 'string' && /^[^|\n]{1,128}$/u.test(s) && s !== site
 const isNonce = s => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
@@ -395,9 +395,12 @@ export function canonicalTx(v) {
     if (typeof v === 'string') whole(v)
     return JSON.stringify(Object.is(v, -0) ? 0 : v)
   }
+  // What would be left out: names that are symbols, hidden or added to an array.
+  if (Object.getOwnPropertySymbols(v).length || Object.getOwnPropertyNames(v).length !== Object.keys(v).length + (Array.isArray(v) ? 1 : 0)) throw new TypeError('not JSON data')
+  if (Array.isArray(v) && Object.keys(v).length !== v.length) throw new TypeError('not JSON data')
   if (Array.isArray(v)) return `[${Array.from(v, x => canonicalTx(x)).join(',')}]`
   const p = Object.getPrototypeOf(v)
-  if (p !== null && Object.getPrototypeOf(p) !== null) throw new TypeError('not JSON data')
+  if (p !== null && !(Object.hasOwn(p, 'isPrototypeOf') && Object.getPrototypeOf(p) === null)) throw new TypeError('not JSON data')
   Object.keys(v).forEach(whole)
   return `{${Object.keys(v).sort(byCodePoint).map(k => `${JSON.stringify(k)}:${canonicalTx(v[k])}`).join(',')}}`
 }
@@ -410,7 +413,7 @@ export class TxVerifier {
     let s
     try { s = canonicalTx(tx) } catch { return false }                     // TypeError, or RangeError for data nested too deeply
     if (!await verify(key, s, token, { purpose: 'tx', maxAgeMs: this.maxAgeMs })) return false
-    if (Date.now() >= this.#purge) { this.#purge = Date.now() + 60_000; await this.store.purge() }
+    if (Date.now() >= this.#purge) { this.#purge = Date.now() + 60_000; await this.store.purge?.() }
     return this.store.add('tx', await shaHex(token), '1', this.maxAgeMs * 2 + 2000)
   }
 }

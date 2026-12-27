@@ -149,7 +149,7 @@ impl Meeting {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 mod tests {
     use super::*;
     /// The memory of an ended meeting holds none of its keys.

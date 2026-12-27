@@ -25,6 +25,13 @@ _NONCE = re.compile(r"[A-Za-z0-9_-]{0,128}\Z")
 _DEC = re.compile(r"(0|[1-9][0-9]{0,15})\Z")
 MAX_T = (1 << 53) - 1
 
+
+def span(ms):
+    """A time in milliseconds. NaN would switch a limit off."""
+    if not 0 <= ms <= MAX_T:
+        raise ValueError("a time has 0 to 2^53-1 milliseconds")
+    return ms
+
 Data = Union[str, bytes, bytearray, memoryview]
 
 

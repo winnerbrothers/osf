@@ -18,7 +18,7 @@ import json
 import time
 from typing import Any, Dict, Optional
 
-from .core import MAX_T, KeyLike, sign, verify
+from .core import MAX_T, KeyLike, sign, span, verify
 from .store import Store
 
 
@@ -45,9 +45,7 @@ class TxVerifier:
     """Accepts each signed transaction once, within `max_age_ms`."""
 
     def __init__(self, store: Optional[Store] = None, max_age_ms: int = 60_000):
-        if not 0 <= max_age_ms <= MAX_T:
-            raise ValueError("max_age_ms must be 0 to 2^53-1")
-        self.store, self.max_age_ms, self._purge = store or Store(), max_age_ms, 0.0
+        self.store, self.max_age_ms, self._purge = store or Store(), span(max_age_ms), 0.0
 
     def accept(self, key: KeyLike, tx: Dict[str, Any], token: str) -> bool:
         """False also for data that cannot be a transaction, such as an amount with a decimal point."""
@@ -59,5 +57,5 @@ class TxVerifier:
             return False
         if time.monotonic() >= self._purge:
             self._purge = time.monotonic() + 60
-            self.store.purge()
+            getattr(self.store, "purge", int)()
         return self.store.add("tx", hashlib.sha256(token.encode()).hexdigest(), "1", self.max_age_ms * 2 + 2000)

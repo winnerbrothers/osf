@@ -426,6 +426,11 @@ class TestCoinPairingHarness(unittest.TestCase):
         for age in (-1, 2 ** 60):
             with self.assertRaises(ValueError):
                 coin.TxVerifier(max_age_ms=age)
+        for bad in (-1, 2 ** 60, float("nan")):
+            for make in (lambda: link.Link.connect(k, "a", "b", delta_ms=bad), lambda: link.Link.connect(k, "a", "b", active_ms=bad), lambda: link.Link.connect(k, "a", "b", max_rtt_ms=bad),
+                         lambda: osf.LoginServer(k, session_ttl_ms=bad), lambda: osf.LoginServer(k, delta_ms=bad), lambda: osf.Meeting.request(k, "a", "b", "x", idle_ms=bad)):
+                with self.assertRaises(ValueError):
+                    make()
         v._purge = 0
         v.store.put("tx", "old", "1", -1)
         self.assertTrue(v.accept(k, {}, coin.sign_tx(k, {})))

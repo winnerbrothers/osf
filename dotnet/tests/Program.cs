@@ -255,12 +255,14 @@ async Task Tx()
     foreach (var bad in new object[] { 0.5, 1e300, 9007199254740992, new { a = 1.5m }, JsonDocument.Parse("""{"a":1,"a":2}""").RootElement, JsonDocument.Parse("""["\ud800"]""").RootElement })
         try { Osf.CanonicalTx(bad); Ok(false, "accepted " + bad); } catch (ArgumentException) { Ok(true, ""); }
     // a tuple, a class, bytes, half a surrogate pair, names that are not text: refused, never signed without a part of the contents
-    foreach (var bad in new object[] { (1, 2), new Uri("http://a.test"), DateTime.UnixEpoch, new byte[] { 1 }, "\ud800", new { a = "\udc00" }, new Dictionary<int, int> { [1] = 2 }, 0.5m, double.NaN })
+    foreach (var bad in new object[] { (1, 2), new Uri("http://a.test"), DateTime.UnixEpoch, new byte[] { 1 }, "\ud800", new { a = "\udc00" }, new Dictionary<int, int> { [1] = 2 }, 0.5m, double.NaN,
+        JsonNode.Parse("{\"a\":\"\\ud800\"}")!, JsonNode.Parse(string.Concat(Enumerable.Repeat("[", 60)) + "1.5" + string.Concat(Enumerable.Repeat("]", 60)))!, new JsonObject { ["a"] = JsonValue.Create((1, 2)) }, new Own { 1 } })
     {
         try { Osf.CanonicalTx(bad); Ok(false, "accepted " + bad.GetType()); } catch (ArgumentException) { Ok(true, ""); }
         Ok(!await v.AcceptAsync(key, bad, s), "not a transaction");
     }
     Ok(Osf.CanonicalTx(new { a = 5.0, b = 7m, c = JsonNode.Parse("[1,null]") }) == "{\"a\":5,\"b\":7,\"c\":[1,null]}", "whole numbers and JSON nodes");
+    Ok(Osf.CanonicalTx(new { a = Enumerable.Range(0, 2).Select(i => i), b = new JsonObject { ["y"] = 2, ["x"] = JsonValue.Create("t") } }) == "{\"a\":[0,1],\"b\":{\"x\":\"t\",\"y\":2}}" && !Osf.Verify(key, "\ud800", s), "nodes made in code");
     foreach (var make in new Func<object>[] { () => new TxVerifier(maxAgeMs: long.MaxValue), () => new TxVerifier(maxAgeMs: -1), () => new LoginServer(key, sessionTtlMs: long.MaxValue), () => Link.Connect(key, "a", "b", activeMs: long.MaxValue) })
         try { make(); Ok(false, "bad time"); } catch (ArgumentOutOfRangeException) { Ok(true, ""); }
     Ok(await Throws<Rejected>(() => Task.FromResult(Osf.DecryptText(key, Osf.Encrypt(key, new byte[] { 0xff })))), "bytes as text");
@@ -817,6 +819,7 @@ static string Fuzz(string path)
 }
 
 /// <summary>A web server without a network: path and JSON in, JSON out, null means 401.</summary>
+internal sealed class Own : List<int> { public int Amount { get; set; } = 5; }
 internal sealed class Wire(Func<string, string, Task<string?>> serve) : HttpMessageHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage q, CancellationToken cancel)

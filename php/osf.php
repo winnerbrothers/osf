@@ -381,7 +381,7 @@ final class FileStore implements Store
     {
         $s = @file_get_contents($file);
         $d = $s === false ? null : json_decode($s, true);
-        return is_array($d) ? $d : null;
+        return is_array($d) && array_is_list($d) && count($d) === 3 && is_int($d[0]) ? $d : null;
     }
 
     private function load(string $file): ?array { $d = $this->read($file); return $d === null || $this->over($d) ? null : $d; }
@@ -389,10 +389,14 @@ final class FileStore implements Store
     /** Only an entry that could be read is known to be over: a read error must not delete anything. */
     private function over(?array $d): bool { return $d !== null && $d[0] !== 0 && $d[0] <= now_ms(); }
 
-    /** @return string[] glob() would take [, * and ? in the directory's own name as a pattern */
+    /**
+     * Files of this store only: an application may keep others in the same directory.
+     * @return string[] glob() would take [, * and ? in the directory's own name as a pattern
+     */
     private function files(string $prefix): array
     {
-        return array_map(fn(string $n) => "{$this->dir}/{$n}", array_filter(@scandir($this->dir) ?: [], fn(string $n) => str_starts_with($n, $prefix)));
+        $mine = fn(string $n) => str_starts_with($n, $prefix) && preg_match('/^(?:tmp-[0-9a-f]{24}|.+-[0-9a-f]{64})$/Ds', $n) === 1;
+        return array_map(fn(string $n) => "{$this->dir}/{$n}", array_filter(@scandir($this->dir) ?: [], $mine));
     }
 
     private function temp(string $val, ?int $ttlMs, string $grp): string
@@ -570,7 +574,7 @@ final class LoginServer
     {
         if ($m->act() !== 'login' || !$this->holds($m)) return null;
         $token = bin2hex(random_bytes(32));                      // only its hash is stored
-        $this->store->put('sess', uid($token), json_encode($m->note[0], JSON_THROW_ON_ERROR), $this->sessionTtlMs, uid($m->note[0]));    // ASCII, whatever the character set of the table
+        $this->store->put('session', uid($token), json_encode($m->note[0], JSON_THROW_ON_ERROR), $this->sessionTtlMs, uid($m->note[0]));    // ASCII, whatever the character set of the table
         if (!$this->holds($m)) { $this->logout($token); return null; }     // key replaced or user removed meanwhile
         return $token;
     }
@@ -599,7 +603,7 @@ final class LoginServer
         if ($key === null || $answer['time'] < $ts || $age < -1000 || $age > $this->deltaMs) return null;
         if (!verify_tag($key, $answer['time'], $cn, $answer['tag'] ?? null, 'login-c', uid($user) . "|{$answer['id']}|{$sn}|{$this->site}")) return null;
         $token = bin2hex(random_bytes(32));                      // only its hash is stored
-        $this->store->put('sess', uid($token), json_encode($user, JSON_THROW_ON_ERROR), $this->sessionTtlMs, uid($user));
+        $this->store->put('session', uid($token), json_encode($user, JSON_THROW_ON_ERROR), $this->sessionTtlMs, uid($user));
         if ($this->store->get('user', uid($user)) !== $enrolled) {   // key replaced or user removed meanwhile
             $this->logout($token);
             return null;
@@ -609,12 +613,12 @@ final class LoginServer
 
     public function whoami(mixed $token): ?string
     {
-        $user = is_nonce($token) ? json_decode($this->store->get('sess', uid($token)) ?? 'null') : null;
+        $user = is_nonce($token) ? json_decode($this->store->get('session', uid($token)) ?? 'null') : null;
         return is_string($user) ? $user : null;
     }
 
-    public function logout(mixed $token): bool { return is_nonce($token) && $this->store->delete('sess', uid($token)); }
-    public function logoutEverywhere(string $user): int { return $this->store->deleteGroup('sess', uid($user)); }
+    public function logout(mixed $token): bool { return is_nonce($token) && $this->store->delete('session', uid($token)); }
+    public function logoutEverywhere(string $user): int { return $this->store->deleteGroup('session', uid($user)); }
 }
 
 /** For PHP programs that log in to another server. Browsers use js/osf.js. */
@@ -652,34 +656,36 @@ final class LoginClient
  *  `true`: an array cannot tell {} from [] and {"0":1} from [1]. */
 function canonical_tx(array|\stdClass $tx): string
 {
-    $norm = function (mixed $v) use (&$norm): mixed {
+    $norm = function (mixed $v, int $depth = 0) use (&$norm): mixed {
+        if ($depth > 500) throw new \InvalidArgumentException('data is nested too deeply');
+        $in = fn(mixed $x) => $norm($x, $depth + 1);
         if (is_float($v)) throw new \InvalidArgumentException('use integers (smallest unit) or strings for amounts, not floats');
         if (is_int($v) && abs($v) > MAX_T) throw new \InvalidArgumentException('integer too large for JSON in other languages: use a string');
-        if ($v instanceof \stdClass) {
+        if (is_object($v) && get_class($v) === 'stdClass') {
             $a = (array) $v;
+            foreach ($a as $k => $_) if (str_starts_with((string) $k, "\0")) throw new \InvalidArgumentException('a name of an object cannot start with a zero byte in PHP');      // json_encode would leave it out
             ksort($a, SORT_STRING);
-            return (object) array_map($norm, $a);
+            return (object) array_map($in, $a);
         }
         if (is_object($v)) throw new \InvalidArgumentException('only arrays and stdClass objects can be signed');
         if (!is_array($v)) return $v;
         if (!array_is_list($v)) ksort($v, SORT_STRING);
-        return array_map($norm, $v);
+        return array_map($in, $v);
     };
-    return json_encode($norm($tx), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR);
+    return json_encode($norm($tx), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR, 600);
 }
 
 final class TxVerifier
 {
-    private int $purge = 0;
-
     public function __construct(private readonly Store $store, private readonly int $maxAgeMs = 60000) { span($maxAgeMs); }
 
     /** Accepts each signed transaction once. False also for data that cannot be a transaction, such as an amount with a decimal point. */
-    public function accept(#[\SensitiveParameter] Key|string $key, array|\stdClass $tx, string $token): bool
+    public function accept(#[\SensitiveParameter] Key|string $key, mixed $tx, string $token): bool
     {
+        if (!is_array($tx) && !$tx instanceof \stdClass) return false;
         try { $s = canonical_tx($tx); } catch (\InvalidArgumentException|\JsonException) { return false; }
         if (!verify($key, $s, $token, 'tx', $this->maxAgeMs)) return false;
-        if (time() >= $this->purge) { $this->purge = time() + 60; $this->store->purge(); }
+        if (random_int(1, 50) === 1) $this->store->purge();
         return $this->store->add('tx', hash('sha256', $token), '1', $this->maxAgeMs * 2 + 2000);
     }
 }

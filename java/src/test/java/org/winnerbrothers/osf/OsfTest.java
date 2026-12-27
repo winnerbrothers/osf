@@ -231,6 +231,7 @@ public class OsfTest {
         }
     }
 
+    static Object deep(int n) { Object v = 1; for (int i = 0; i < n; i++) v = List.of(v); return v; }
     static void transactions() throws Exception {
         String k = Osf.newKey();
         TxVerifier bank = new TxVerifier();
@@ -240,7 +241,10 @@ public class OsfTest {
         ok(once(() -> bank.accept(k, new TreeMap<>(tx), t)) == 1 && !bank.accept(k, tx, t), "transaction once");
         String old = Key.parse(k).sign(Crypto.utf8(Osf.canonicalTx(tx)), "tx", System.currentTimeMillis() - 61_000);
         ok(!bank.accept(k, tx, old), "expired transaction");
-        for (Object bad : new Object[] {Map.of("amount", 1.5), Map.of("x", "\ud800"), new Object(), Map.of(1, 2)}) ok(!bank.accept(k, bad, t), "not a transaction");
+        for (Object bad : new Object[] {Map.of("amount", 1.5), Map.of("x", "\ud800"), new Object(), Map.of(1, 2), deep(100_000)}) {
+            ok(!bank.accept(k, bad, t), "not a transaction");
+            try { Osf.signTx(k, bad); ok(false, "signed what is not a transaction"); } catch (IllegalArgumentException e) { ok(true, ""); }
+        }
         Store st = Store.inMemory();
         st.put("tx", "old", "1", 1, "");
         int[] purged = {0};

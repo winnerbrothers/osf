@@ -130,11 +130,12 @@ final class Json {
     /** Members sorted by code point, no white space, whole numbers only. */
     static String canonical(Object v) {
         StringBuilder b = new StringBuilder();
-        write(b, v);
+        write(b, v, 0);
         return b.toString();
     }
 
-    private static void write(StringBuilder b, Object v) {
+    private static void write(StringBuilder b, Object v, int depth) {
+        if (depth > 500) throw new IllegalArgumentException("data is nested too deeply");
         if (v == null || v instanceof Boolean) b.append(v);
         else if (v instanceof String) quote(b, (String) v);
         else if (v instanceof Long || v instanceof Integer || v instanceof Short || v instanceof Byte || v instanceof BigInteger) {
@@ -147,7 +148,7 @@ final class Json {
             b.append('[');
             for (Object x : v instanceof List ? (List<?>) v : Arrays.asList((Object[]) v)) {
                 b.append(sep);
-                write(b, x);
+                write(b, x, depth + 1);
                 sep = ",";
             }
             b.append(']');
@@ -161,7 +162,7 @@ final class Json {
             b.append('{');
             for (Map.Entry<String, Object> e : sorted.entrySet()) {
                 quote(b.append(sep), e.getKey());
-                write(b.append(':'), e.getValue());
+                write(b.append(':'), e.getValue(), depth + 1);
                 sep = ",";
             }
             b.append('}');
@@ -182,7 +183,8 @@ final class Json {
             int e = "\"\\\b\f\n\r\t".indexOf(c);
             if (e >= 0) b.append('\\').append("\"\\bfnrt".charAt(e));
             else if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) b.append(c).append(s.charAt(++i));
-            else if (c < 0x20 || Character.isSurrogate(c)) b.append(String.format("\\u%04x", (int) c));
+            else if (Character.isSurrogate(c)) throw new IllegalArgumentException("not valid text");
+            else if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
             else b.append(c);
         }
         b.append('"');

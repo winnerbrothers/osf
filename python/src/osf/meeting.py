@@ -17,7 +17,7 @@ from __future__ import annotations
 import time
 from typing import Collection, Optional, Tuple
 
-from .core import Data, KeyLike, OsfError, Rejected, to_bytes
+from .core import Data, KeyLike, OsfError, Rejected, span, to_bytes
 from .link import Link
 
 DATA, ACT, FINAL = 0, 1, 2                               # frame types
@@ -31,7 +31,7 @@ class Meeting:
     """
 
     def __init__(self, link: Link, act: Optional[str], data: bytes, allowed, idle_ms: Optional[float]):
-        self._link, self._allowed, self._idle = link, allowed, idle_ms
+        self._link, self._allowed, self._idle = link, allowed, idle_ms if idle_ms is None else span(idle_ms)
         self.act, self.data = act, data                  # what is asked for; on the accepting side known when `ready`
         self.peer = link.peer                            # who the other side is; proved when `ready`
         self.note = None                                 # for the program that uses it

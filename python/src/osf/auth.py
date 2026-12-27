@@ -30,7 +30,7 @@ import time
 from typing import Collection, Dict, Optional, Union
 
 from . import box
-from .core import (Key, KeyLike, OsfError, Rejected, as_key, new_key, new_nonce, now_ms, tag,
+from .core import (Key, KeyLike, OsfError, Rejected, as_key, new_key, new_nonce, now_ms, span, tag,
                    verify_tag)
 from .meeting import Meeting
 from .store import Store
@@ -71,7 +71,7 @@ class LoginServer:
         relays messages between a user and this server in real time can take over the login."""
         self._m, self.site = as_key(master), site
         self.store = Store(store) if isinstance(store, str) else store
-        self.delta_ms, self.session_ttl_ms = delta_ms, session_ttl_ms
+        self.delta_ms, self.session_ttl_ms = span(delta_ms), span(session_ttl_ms)
 
     # -- enrolment ---------------------------------------------------------
     def enroll(self, user: str, key: Optional[KeyLike] = None) -> str:

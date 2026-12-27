@@ -90,7 +90,7 @@ foreach ($stores as $name => $st) {
     $hook = new class($st) implements OSF\Store {
         public ?\Closure $before = null; public ?string $id = null;
         public function __construct(private OSF\Store $s) {}
-        public function put(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): void { if ($kind === 'sess' && $this->before) { ($this->before)(); $this->id = $id; } $this->s->put($kind, $id, $val, $ttlMs, $grp); }
+        public function put(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): void { if ($kind === 'session' && $this->before) { ($this->before)(); $this->id = $id; } $this->s->put($kind, $id, $val, $ttlMs, $grp); }
         public function add(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): bool { return $this->s->add($kind, $id, $val, $ttlMs, $grp); }
         public function get(string $kind, string $id): ?string { return $this->s->get($kind, $id); }
         public function take(string $kind, string $id): ?string { return $this->s->take($kind, $id); }
@@ -105,7 +105,7 @@ foreach ($stores as $name => $st) {
     ok($rs->whoami($t1) === null && $rs->whoami($t2) === '김좌진' && refused(fn() => $go($k1)), "$name replaceKey");
     try { $rs->replaceKey('없음'); ok(false, "$name replaceKey needs a user"); } catch (\InvalidArgumentException) { ok(!$rs->isEnrolled('없음'), ''); }
     $hook->before = fn() => $rs->replaceKey('김좌진');
-    ok($go($k2) === null && $hook->id !== null && $st->get('sess', $hook->id) === null, "$name key replaced during a login");
+    ok($go($k2) === null && $hook->id !== null && $st->get('session', $hook->id) === null, "$name key replaced during a login");
     if (extension_loaded('sodium')) {       // login with two planets made for it; every message in another request
         $hook->before = null;
         $ms = new LoginServer(osf_new_key(), $hook, site: 'https://bank.example');
@@ -130,11 +130,12 @@ foreach ($stores as $name => $st) {
     $v = new OSF\TxVerifier($st);
     $s = osf_sign($uk, OSF\canonical_tx(['to' => '김좌진', 'amount' => 5]), 'tx');
     ok($v->accept($uk, ['amount' => 5, 'to' => '김좌진'], $s) && !$v->accept($uk, ['amount' => 5, 'to' => '김좌진'], $s), "$name tx once");
-    foreach ([['amount' => 1.5], ["x\xff" => 1], ['at' => new DateTime()]] as $bad) ok($v->accept($uk, $bad, $s) === false, "$name not a transaction");
+    $deep = []; for ($i = 0; $i < 100_000; $i++) $deep = [$deep];
+    foreach ([['amount' => 1.5], ["x\xff" => 1], ['at' => new DateTime()], 5, 'x', null, $deep, (object) ["\0secret" => 5, 'a' => 1], new class extends stdClass { private int $amount = 5; }] as $bad) ok($v->accept($uk, $bad, $s) === false, "$name not a transaction");
     $tok = null; $see = new class($st) implements OSF\Store {     // what is stored for a session is ASCII: a table may have any character set
         public string $sess = '';
         public function __construct(private OSF\Store $s) {}
-        public function put(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): void { if ($kind === 'sess') $this->sess = $val; $this->s->put($kind, $id, $val, $ttlMs, $grp); }
+        public function put(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): void { if ($kind === 'session') $this->sess = $val; $this->s->put($kind, $id, $val, $ttlMs, $grp); }
         public function add(string $kind, string $id, string $val, ?int $ttlMs = null, string $grp = ''): bool { return $this->s->add($kind, $id, $val, $ttlMs, $grp); }
         public function get(string $kind, string $id): ?string { return $this->s->get($kind, $id); }
         public function take(string $kind, string $id): ?string { return $this->s->take($kind, $id); }
@@ -143,6 +144,8 @@ foreach ($stores as $name => $st) {
         public function purge(): int { return $this->s->purge(); }
     };
     $ss = new LoginServer(osf_new_key(), $see);
+    $old = bin2hex(random_bytes(32)); $st->put('sess', hash('sha256', $old), '"admin"', 60000);          // written by 0.3.2 for the user "admin" with the quotes
+    ok($ss->whoami($old) === null, "$name session of an older version");
     foreach (['홍범도', '123', 'null'] as $u) {
         $c = new LoginClient($u, $ss->enroll($u)); $h = $c->start(); $t = $ss->login($c->answer($ss->challenge($h['user'], $h['nonce'])));
         ok($ss->whoami($t) === $u && preg_match('/^[\x20-\x7e]+$/D', $see->sess) === 1, "$name session of $u");
@@ -153,7 +156,9 @@ foreach ($stores as $name => $st) {
 foreach ([fn() => new OSF\TxVerifier($st, -1), fn() => new OSF\TxVerifier($st, PHP_INT_MAX), fn() => new LoginServer($k, $st, sessionTtlMs: PHP_INT_MAX), fn() => Link::connect($k, 'a', 'b', activeMs: PHP_INT_MAX), fn() => Link::accept($k, 'a', 'b', -1)] as $g) { try { $g(); ok(false, 'bad time'); } catch (InvalidArgumentException) { ok(true, ''); } }
 {   // a directory whose name looks like a pattern
     $fs = new FileStore("$dir/app[1]*"); $fs->put('sess', 'x', '1', null, 'g'); $fs->put('sess', 'y', '1', -1, 'g');
-    for ($i = 0; $i < 2000 && count(scandir("$dir/app[1]*")) > 3; $i++) $fs->purge();
+    $other = ['config.json' => '{"db":"x"}', 'list.json' => '[1,2]', 'a-' . str_repeat('0', 64) => '{"0":1}', 'tmp-x' => '']; foreach ($other as $file => $c) { file_put_contents("$dir/app[1]*/$file", $c); touch("$dir/app[1]*/$file", 1); }
+    for ($i = 0; $i < 2000; $i++) $fs->purge();
+    foreach ($other as $file => $c) { ok(@file_get_contents("$dir/app[1]*/$file") === $c, "$file of another program"); @unlink("$dir/app[1]*/$file"); }
     ok(count(scandir("$dir/app[1]*")) === 3 && $fs->deleteGroup('sess', 'g') === 1 && $fs->get('sess', 'x') === null, 'a directory name with [ and *');
 }
 

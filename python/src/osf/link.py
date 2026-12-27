@@ -32,7 +32,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .core import (LABEL, M64, KeyLike, OsfError, Rejected, State, _hmac, as_key, ct_equal, new_nonce, now_ms,
-                   parse_t, tag, verify_tag)
+                   parse_t, span, tag, verify_tag)
 
 try:
     from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM768PublicKey
@@ -206,7 +206,7 @@ class Link:
         if suite == HYBRID and not HAVE_MLKEM:
             raise OsfError("ML-KEM needs a newer `cryptography` package")
         self._k, self.me, self.peer, self._ini, self.suite = as_key(key), me, peer, initiator, suite
-        self._delta, self._active, self._max_rtt = delta_ms, active_ms, max_rtt_ms
+        self._delta, self._active, self._max_rtt = span(delta_ms), span(active_ms), max_rtt_ms if max_rtt_ms is None else span(max_rtt_ms)
         self._n, self._dead, self.channel, self.rtt_ms = 0, False, None, None  # type: ignore[assignment]
         self.planets = None                              # addresses of the two planets once they have met
 
