@@ -113,7 +113,7 @@ Otherwise an act begun with an old key could be completed after the key was repl
 ## 9. Link — secure channel between two devices
 
 Parties: **A** (first terminal) and **B** (second terminal, which requests the connection), with identifiers
-`a ≠ b`, sharing one pair key. Six messages; the numbering follows independent claim 9 of WO 2025/127469 A1.
+`a ≠ b`, sharing one pair key. Six messages; in the view of the applicant their numbering follows independent claim 9 of WO 2025/127469 A1.
 
 | # | direction | content | claim 9 step |
 |---|---|---|---|
