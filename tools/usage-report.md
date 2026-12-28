@@ -1,16 +1,14 @@
 # OSF usage report — planet-osf
 
-_Generated 2026-12-21 18:33 UTC. Leads, not proof of commercial use. Follow up manually + assert patent/license where warranted._
+_Generated 2026-12-28 19:42 UTC. Leads, not proof of commercial use. Follow up manually + assert patent/license where warranted._
 
 ## GitHub code — repos referencing planet-osf
 
-_error: gh: try again in 64.232860485s (HTTP 429)_
+_error: gh: try again in 11.944014741s (HTTP 429)_
 
-## PyPI downloads (aggregate, no identity)
+## PyPI downloads
 
-- last day: **2**
-- last week: **8**
-- last month: **22**
+_no data yet (package is new) or error: HTTP Error 429: Too Many Requests_
 
 ## GitHub dependents (manual)
 
